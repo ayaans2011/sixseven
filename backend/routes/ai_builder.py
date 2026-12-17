@@ -95,6 +95,8 @@ def _serialize_project(project: dict) -> dict:
 
 @router.post("/generate")
 async def generate_website(data: GenerateWebsiteIn, user: dict = Depends(get_current_user)):
+    if len(data.prompt.strip()) < 20:
+        raise HTTPException(status_code=422, detail="Please describe your website in at least 20 non-space characters.")
     db = get_db()
     now = datetime.now(timezone.utc)
     day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
@@ -149,3 +151,15 @@ async def get_project(project_id: str, user: dict = Depends(get_current_user)):
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     return _serialize_project(project)
+
+
+@router.get("/usage")
+async def get_usage(user: dict = Depends(get_current_user)):
+    db = get_db()
+    now = datetime.now(timezone.utc)
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+    used = await db.ai_projects.count_documents({
+        "user_id": user["id"],
+        "created_at": {"$gte": day_start},
+    })
+    return {"limit": MAX_GENERATIONS_PER_DAY, "used": used, "remaining": max(0, MAX_GENERATIONS_PER_DAY - used)}
