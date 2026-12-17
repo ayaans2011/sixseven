@@ -18,6 +18,7 @@ export default function Header() {
     { to: "/orders", label: "Orders" },
     { to: "/track", label: "Track Order" },
     { to: "/contact", label: "Contact" },
+    { to: "/ai", label: "AI Builder" },
   ];
 
   return (
