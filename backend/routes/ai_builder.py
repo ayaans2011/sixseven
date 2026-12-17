@@ -1,0 +1,151 @@
+import asyncio
+import os
+import re
+from datetime import datetime, timezone
+from typing import Optional
+
+import requests
+from bson import ObjectId
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from database import get_db
+from security import get_current_user, audit_log
+
+router = APIRouter(prefix="/api/ai", tags=["ai-builder"])
+
+MAX_GENERATIONS_PER_DAY = 5
+MAX_HTML_CHARS = 400_000
+
+
+class GenerateWebsiteIn(BaseModel):
+    prompt: str = Field(min_length=20, max_length=5000)
+    title: Optional[str] = Field(default=None, max_length=80)
+
+
+def _extract_html(content: str) -> str:
+    value = (content or "").strip()
+    fenced = re.search(r"```(?:html)?\s*([\s\S]*?)\s*```", value, re.IGNORECASE)
+    if fenced:
+        value = fenced.group(1).strip()
+    if "<html" not in value.lower() and "<!doctype html" not in value.lower():
+        raise HTTPException(status_code=502, detail="The AI provider did not return a complete HTML page. Please try a clearer prompt.")
+    if len(value) > MAX_HTML_CHARS:
+        raise HTTPException(status_code=502, detail="The generated page was too large. Please shorten your prompt.")
+    return value
+
+
+def _generate_html(prompt: str) -> str:
+    api_key = os.environ.get("AI_API_KEY", "").strip()
+    if not api_key:
+        raise HTTPException(
+            status_code=503,
+            detail="AI generation is not configured yet. Add AI_API_KEY and AI_MODEL to the backend environment to enable it.",
+        )
+
+    base_url = os.environ.get("AI_API_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+    endpoint = base_url if base_url.endswith("/chat/completions") else f"{base_url}/chat/completions"
+    model = os.environ.get("AI_MODEL", "gpt-4o-mini").strip()
+
+    system_prompt = (
+        "You are ZEROAXIS AI, a careful website generator. Return one complete, self-contained HTML document only. "
+        "Use semantic HTML and embedded CSS. Do not use external scripts, external stylesheets, network requests, "
+        "iframes, tracking, or remote assets. Do not include markdown fences or explanations. "
+        "Make the page responsive, accessible, polished, and functional using HTML and CSS only. "
+        "Do not invent real company contact details, certifications, reviews, or claims."
+    )
+    try:
+        response = requests.post(
+            endpoint,
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json={
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": prompt},
+                ],
+                "temperature": 0.3,
+                "max_tokens": 6000,
+            },
+            timeout=75,
+        )
+        if response.status_code >= 400:
+            # Do not forward provider response bodies; they can contain sensitive diagnostics.
+            raise HTTPException(status_code=502, detail="The AI provider could not complete this generation. Please try again later.")
+        payload = response.json()
+        content = payload.get("choices", [{}])[0].get("message", {}).get("content", "")
+        return _extract_html(content)
+    except HTTPException:
+        raise
+    except requests.Timeout:
+        raise HTTPException(status_code=504, detail="Website generation timed out. Please try again.")
+    except (requests.RequestException, ValueError, KeyError, IndexError, TypeError):
+        raise HTTPException(status_code=502, detail="Could not generate the website right now. Please try again.")
+
+
+def _serialize_project(project: dict) -> dict:
+    return {
+        "id": str(project["_id"]),
+        "title": project.get("title", "Untitled website"),
+        "prompt": project.get("prompt", ""),
+        "html": project.get("html", ""),
+        "created_at": project.get("created_at"),
+    }
+
+
+@router.post("/generate")
+async def generate_website(data: GenerateWebsiteIn, user: dict = Depends(get_current_user)):
+    db = get_db()
+    now = datetime.now(timezone.utc)
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+    used_today = await db.ai_projects.count_documents({
+        "user_id": user["id"],
+        "created_at": {"$gte": day_start},
+    })
+    if used_today >= MAX_GENERATIONS_PER_DAY:
+        raise HTTPException(status_code=429, detail=f"Daily limit reached ({MAX_GENERATIONS_PER_DAY} generations). Try again tomorrow.")
+
+    html = await asyncio.to_thread(_generate_html, data.prompt.strip())
+    title = (data.title or data.prompt.strip().splitlines()[0][:80]).strip() or "Untitled website"
+    project = {
+        "user_id": user["id"],
+        "title": title,
+        "prompt": data.prompt.strip(),
+        "html": html,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    result = await db.ai_projects.insert_one(project)
+    project["_id"] = result.inserted_id
+    await audit_log("ai_website_generated", user["id"], user.get("email"), "ai_project", str(result.inserted_id))
+    return {"project": _serialize_project(project), "remaining_today": MAX_GENERATIONS_PER_DAY - used_today - 1}
+
+
+@router.get("/projects")
+async def list_projects(user: dict = Depends(get_current_user)):
+    db = get_db()
+    items = await db.ai_projects.find(
+        {"user_id": user["id"]},
+        {"html": 0},
+    ).sort("created_at", -1).limit(30).to_list(30)
+    return [
+        {
+            "id": str(item["_id"]),
+            "title": item.get("title", "Untitled website"),
+            "prompt": item.get("prompt", ""),
+            "created_at": item.get("created_at"),
+        }
+        for item in items
+    ]
+
+
+@router.get("/projects/{project_id}")
+async def get_project(project_id: str, user: dict = Depends(get_current_user)):
+    try:
+        oid = ObjectId(project_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail="Project not found")
+    db = get_db()
+    project = await db.ai_projects.find_one({"_id": oid, "user_id": user["id"]})
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return _serialize_project(project)
