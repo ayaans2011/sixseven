@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 import re
 from datetime import datetime, timezone
@@ -13,6 +14,7 @@ from database import get_db
 from security import get_current_user, audit_log
 
 router = APIRouter(prefix="/api/ai", tags=["ai-builder"])
+logger = logging.getLogger(__name__)
 
 MAX_GENERATIONS_PER_DAY = 5
 MAX_REVISIONS_PER_DAY = 5
@@ -91,9 +93,9 @@ def _generate_html(prompt: str, existing_html: Optional[str] = None) -> str:
                 json={
                     "systemInstruction": {"parts": [{"text": system_prompt}]},
                     "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-                    "generationConfig": {"temperature": 0.3, "maxOutputTokens": 6000},
+                    "generationConfig": {"temperature": 0.2, "maxOutputTokens": 4096},
                 },
-                timeout=75,
+                timeout=(10, 90),
             )
         elif provider in {"openai", "openai-compatible"}:
             base_url = os.environ.get("AI_API_BASE_URL", "https://api.openai.com/v1").rstrip("/")
@@ -117,7 +119,12 @@ def _generate_html(prompt: str, existing_html: Optional[str] = None) -> str:
             raise HTTPException(status_code=500, detail="Unsupported AI_PROVIDER. Use 'gemini' or 'openai'.")
 
         if response.status_code >= 400:
-            # Never forward provider response bodies; they may contain sensitive diagnostics.
+            # Log only a short provider error message and status; never log credentials or prompts.
+            try:
+                provider_error = response.json().get("error", {}).get("message", "No provider message")
+            except (ValueError, AttributeError):
+                provider_error = "Non-JSON provider error"
+            logger.error("AI provider request failed: provider=%s model=%s status=%s message=%s", provider, model, response.status_code, str(provider_error)[:300])
             raise HTTPException(status_code=502, detail="The AI provider could not complete this generation. Check the provider configuration and try again.")
 
         payload = response.json()
@@ -135,7 +142,8 @@ def _generate_html(prompt: str, existing_html: Optional[str] = None) -> str:
     except HTTPException:
         raise
     except requests.Timeout:
-        raise HTTPException(status_code=504, detail="Website generation timed out. Please try again.")
+        logger.error("AI provider request timed out: provider=%s model=%s timeout_seconds=90", provider, model)
+        raise HTTPException(status_code=504, detail="Website generation timed out. Please try again with a shorter prompt.")
     except (requests.RequestException, ValueError, KeyError, IndexError, TypeError, AttributeError):
         raise HTTPException(status_code=502, detail="Could not generate the website right now. Please try again.")
 
