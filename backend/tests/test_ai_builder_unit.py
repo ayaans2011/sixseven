@@ -1,0 +1,32 @@
+import pytest
+from fastapi import HTTPException
+
+from routes.ai_builder import GenerateWebsiteIn, _extract_html, _generate_html
+
+
+def test_extract_html_accepts_complete_document():
+    html = "<!doctype html><html><head></head><body>hello</body></html>"
+    assert _extract_html(html) == html
+
+
+def test_extract_html_removes_markdown_fence():
+    html = "<!doctype html><html><body>hello</body></html>"
+    assert _extract_html(f"```html\n{html}\n```") == html
+
+
+def test_extract_html_rejects_non_html_output():
+    with pytest.raises(HTTPException) as exc:
+        _extract_html("Here is your website.")
+    assert exc.value.status_code == 502
+
+
+def test_generate_html_requires_server_side_api_key(monkeypatch):
+    monkeypatch.delenv("AI_API_KEY", raising=False)
+    with pytest.raises(HTTPException) as exc:
+        _generate_html("Create a small business website")
+    assert exc.value.status_code == 503
+
+
+def test_generate_input_enforces_prompt_minimum():
+    with pytest.raises(Exception):
+        GenerateWebsiteIn(prompt="too short")
