@@ -34,3 +34,12 @@ The backend sends requests server-side. The browser never receives the provider 
 ## Current MVP scope
 
 This release generates a single HTML page. It does not yet generate multi-file React applications, run generated server code, provide a full visual editor, manage usage credits or payments, or deploy generated projects. Those capabilities require separate implementation and security review.
+
+
+## Agentic multi-file builder (first backend milestone)
+
+The authenticated `POST /api/ai/agent/generate` endpoint accepts a project description and returns a validated multi-file source tree. `GET /api/ai/projects/{project_id}/files` retrieves the file tree for a project owned by the signed-in user. Multi-file projects are stored separately from legacy single-HTML projects and count toward the existing daily generation limit.
+
+For Groq agentic project generation, the default model is `openai/gpt-oss-120b` when `AI_MODEL` is not set. Set `AI_MODEL` explicitly if that model is not enabled for your Groq account. Model availability and token pricing are controlled by the provider; this feature does not enable billing or purchase credits.
+
+Safety boundary: this milestone validates file paths, file types, file count, and total output size, then stores source files. It does **not** install dependencies, run generated code, execute shell commands, or deploy generated apps. A separate isolated execution environment, resource limits, build diagnostics, and repair loop are required before enabling generated-code execution.
