@@ -179,7 +179,7 @@ export default function AIWorkspace() {
               showCode ? (
                 <textarea data-testid="ai-generated-code" aria-label="Edit generated HTML" spellCheck={false} value={editedHtml} onChange={(event) => setEditedHtml(event.target.value)} className="w-full min-h-[700px] p-5 text-xs leading-relaxed overflow-auto bg-[#0A1128] text-gray-100 font-mono resize-y border-0 focus:outline-none" />
               ) : (
-                <iframe title={project.title || "Generated website preview"} data-testid="ai-preview-frame" sandbox="" referrerPolicy="no-referrer" srcDoc={project.html} className="w-full min-h-[560px] border-0 bg-white" />
+                <iframe title={project.title || "Generated website preview"} data-testid="ai-preview-frame" sandbox="" referrerPolicy="no-referrer" srcDoc={editedHtml || project.html} className="w-full min-h-[560px] border-0 bg-white" />
               )
             ) : (
               <div className="min-h-[560px] flex flex-col items-center justify-center text-center p-8">
