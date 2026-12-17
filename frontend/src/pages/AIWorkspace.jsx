@@ -15,6 +15,9 @@ export default function AIWorkspace() {
   const [showCode, setShowCode] = useState(false);
   const [editedHtml, setEditedHtml] = useState("");
   const [saving, setSaving] = useState(false);
+  const [revisionInstruction, setRevisionInstruction] = useState("");
+  const [revising, setRevising] = useState(false);
+  const [revisionsRemaining, setRevisionsRemaining] = useState(5);
 
   const loadProjects = async () => {
     try {
@@ -83,6 +86,29 @@ export default function AIWorkspace() {
       toast.error(formatApiErrorDetail(error.response?.data?.detail) || "Could not save your changes.");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const reviseWithAI = async () => {
+    if (!project?.id || revisionInstruction.trim().length < 10) {
+      toast.error("Describe the changes in at least 10 characters.");
+      return;
+    }
+    setRevising(true);
+    try {
+      const { data } = await api.post(`/ai/projects/${project.id}/revise`, {
+        instruction: revisionInstruction.trim(),
+      });
+      setProject(data.project);
+      setEditedHtml(data.project.html);
+      setRevisionsRemaining(data.remaining_today);
+      setRevisionInstruction("");
+      await loadProjects();
+      toast.success("Your website has been updated.");
+    } catch (error) {
+      toast.error(formatApiErrorDetail(error.response?.data?.detail) || "AI revision failed.");
+    } finally {
+      setRevising(false);
     }
   };
 
