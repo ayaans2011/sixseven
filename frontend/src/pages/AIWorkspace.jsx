@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowLeft, ArrowUpRight, Code2, Download, ExternalLink, FolderOpen, Loader2, Monitor, Sparkles } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Code2, Download, FolderOpen, Loader2, Monitor, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import api, { formatApiErrorDetail } from "@/lib/api";
 
@@ -16,8 +16,9 @@ export default function AIWorkspace() {
 
   const loadProjects = async () => {
     try {
-      const { data } = await api.get("/ai/projects");
-      setProjects(data);
+      const [projectResponse, usageResponse] = await Promise.all([api.get("/ai/projects"), api.get("/ai/usage")]);
+      setProjects(projectResponse.data);
+      setRemaining(usageResponse.data.remaining);
     } catch {
       // Keep the workspace usable even if project history is temporarily unavailable.
     }
@@ -125,7 +126,7 @@ export default function AIWorkspace() {
               ) : (
                 <div className="space-y-1 max-h-72 overflow-y-auto">
                   {projects.map((item) => (
-                    <button key={item.id} onClick={() => openProject(item.id)} data-testid={`ai-project-${item.id}`} className="w-full text-left p-3 hover:bg-[#F8F9FA] border border-transparent hover:border-[#E5E7EB] rounded-sm">
+                    <button key={item.id} onClick={() => openProject(item.id)} disabled={opening} data-testid={`ai-project-${item.id}`} className="w-full text-left p-3 hover:bg-[#F8F9FA] border border-transparent hover:border-[#E5E7EB] rounded-sm">
                       <div className="text-sm font-medium truncate">{item.title}</div>
                       <div className="text-xs text-gray-500 mt-1">{item.created_at ? new Date(item.created_at).toLocaleDateString() : "Saved project"}</div>
                     </button>
