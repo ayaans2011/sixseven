@@ -58,15 +58,19 @@ def _extract_html(content: str) -> str:
 
 
 def _generate_html(prompt: str, existing_html: Optional[str] = None) -> str:
-    api_key = os.environ.get("AI_API_KEY", "").strip()
+    provider = os.environ.get("AI_PROVIDER", "gemini").strip().lower()
+    model = os.environ.get("AI_MODEL", "").strip()
+    api_key = (
+        os.environ.get("GROQ_API_KEY", "").strip()
+        if provider == "groq"
+        else os.environ.get("AI_API_KEY", "").strip()
+    )
+    required_key_name = "GROQ_API_KEY" if provider == "groq" else "AI_API_KEY"
     if not api_key:
         raise HTTPException(
             status_code=503,
-            detail="AI generation is not configured yet. Add AI_API_KEY to the backend environment to enable it.",
+            detail=f"AI generation is not configured yet. Add {required_key_name} to the backend environment.",
         )
-
-    provider = os.environ.get("AI_PROVIDER", "gemini").strip().lower()
-    model = os.environ.get("AI_MODEL", "").strip()
     system_prompt = (
         "You are ZEROAXIS AI, a careful website generator and editor. Return one complete, self-contained HTML document only. "
         "Use semantic HTML and embedded CSS. Do not use external scripts, external stylesheets, network requests, "
@@ -111,10 +115,14 @@ def _generate_html(prompt: str, existing_html: Optional[str] = None) -> str:
                     model, attempt + 1, delay,
                 )
                 time.sleep(delay)
-        elif provider in {"openai", "openai-compatible"}:
-            base_url = os.environ.get("AI_API_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+        elif provider in {"groq", "openai", "openai-compatible"}:
+            if provider == "groq":
+                base_url = "https://api.groq.com/openai/v1"
+                model = model or "llama-3.3-70b-versatile"
+            else:
+                base_url = os.environ.get("AI_API_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+                model = model or "gpt-4o-mini"
             endpoint = base_url if base_url.endswith("/chat/completions") else f"{base_url}/chat/completions"
-            model = model or "gpt-4o-mini"
             response = requests.post(
                 endpoint,
                 headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
@@ -124,13 +132,13 @@ def _generate_html(prompt: str, existing_html: Optional[str] = None) -> str:
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": user_prompt},
                     ],
-                    "temperature": 0.3,
-                    "max_tokens": 6000,
+                    "temperature": 0.2,
+                    "max_completion_tokens": 4096,
                 },
-                timeout=75,
+                timeout=(10, 90),
             )
         else:
-            raise HTTPException(status_code=500, detail="Unsupported AI_PROVIDER. Use 'gemini' or 'openai'.")
+            raise HTTPException(status_code=500, detail="Unsupported AI_PROVIDER. Use 'gemini', 'groq', or 'openai'.")
 
         if response.status_code >= 400:
             # Log only a short provider error message and status; never log credentials or prompts.
