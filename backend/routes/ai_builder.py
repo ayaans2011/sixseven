@@ -23,6 +23,11 @@ class GenerateWebsiteIn(BaseModel):
     title: Optional[str] = Field(default=None, max_length=80)
 
 
+class UpdateWebsiteIn(BaseModel):
+    title: str = Field(min_length=1, max_length=80)
+    html: str = Field(min_length=1, max_length=MAX_HTML_CHARS)
+
+
 def _extract_html(content: str) -> str:
     value = (content or "").strip()
     fenced = re.search(r"```(?:html)?\s*([\s\S]*?)\s*```", value, re.IGNORECASE)
@@ -156,6 +161,35 @@ async def get_project(project_id: str, user: dict = Depends(get_current_user)):
     project = await db.ai_projects.find_one({"_id": oid, "user_id": user["id"]})
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    return _serialize_project(project)
+
+
+@router.put("/projects/{project_id}")
+async def update_project(project_id: str, data: UpdateWebsiteIn, user: dict = Depends(get_current_user)):
+    try:
+        oid = ObjectId(project_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    html = _extract_html(data.html)
+    title = data.title.strip()
+    if not title:
+        raise HTTPException(status_code=422, detail="Project title cannot be empty.")
+
+    db = get_db()
+    result = await db.ai_projects.update_one(
+        {"_id": oid, "user_id": user["id"]},
+        {"$set": {
+            "title": title,
+            "html": html,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }},
+    )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    project = await db.ai_projects.find_one({"_id": oid, "user_id": user["id"]})
+    await audit_log("ai_website_edited", user["id"], user.get("email"), "ai_project", project_id)
     return _serialize_project(project)
 
 
