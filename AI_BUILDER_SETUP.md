@@ -1,6 +1,6 @@
 # ZEROAXIS AI Builder setup
 
-The first AI Builder release adds an authenticated workspace at `/ai` with prompt-based single-page HTML generation, an isolated preview, project history, source viewing, and HTML download.
+The first AI Builder release adds an authenticated workspace at `/ai` with prompt-based single-page HTML generation, an isolated preview, project history, editable HTML source, saved code changes, AI-assisted revisions, and HTML download.
 
 ## Required backend environment variables
 
@@ -18,9 +18,11 @@ The backend sends requests server-side. The browser never receives the provider 
 - Prompt length: 20–5,000 characters.
 - Generated output is limited to 400,000 characters.
 - Generated pages are stored under the signed-in user's account.
+- Up to five AI revisions per user per UTC day; revision input is capped at 60,000 HTML characters and 2,000 instruction characters.
+- HTML source edits and AI revisions can only update projects owned by the signed-in user.
 - Project read endpoints enforce ownership.
 - The preview runs in a sandboxed iframe; the generation prompt requests self-contained HTML/CSS without external scripts or network assets.
 
 ## Current MVP scope
 
-This release generates a single HTML page. It does not yet generate multi-file React applications, run generated server code, provide a full visual editor, or deploy generated projects. Those capabilities require separate implementation and security review.
+This release generates a single HTML page. It does not yet generate multi-file React applications, run generated server code, provide a full visual editor, manage usage credits or payments, or deploy generated projects. Those capabilities require separate implementation and security review.
