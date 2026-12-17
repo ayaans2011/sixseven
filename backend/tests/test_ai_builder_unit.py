@@ -1,7 +1,7 @@
 import pytest
 from fastapi import HTTPException
 
-from routes.ai_builder import GenerateWebsiteIn, _extract_html, _generate_html
+from routes.ai_builder import GenerateWebsiteIn, ReviseWebsiteIn, UpdateWebsiteIn, _extract_html, _generate_html
 
 
 def test_extract_html_accepts_complete_document():
@@ -44,3 +44,22 @@ def test_extract_html_inserts_restrictive_content_policy():
     assert "Content-Security-Policy" in result
     assert "default-src" in result
     assert "connect-src" in result
+
+
+
+def test_revision_instruction_has_reasonable_length_limits():
+    assert ReviseWebsiteIn(instruction="Add a contact section").instruction
+    with pytest.raises(Exception):
+        ReviseWebsiteIn(instruction="short")
+
+
+def test_project_editor_rejects_empty_html():
+    with pytest.raises(Exception):
+        UpdateWebsiteIn(title="Demo", html="")
+
+
+def test_content_security_policy_is_not_duplicated():
+    html = "<!doctype html><html><head></head><body>hello</body></html>"
+    first = _extract_html(html)
+    second = _extract_html(first)
+    assert second.count("Content-Security-Policy") == 1
