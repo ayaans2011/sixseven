@@ -6,14 +6,17 @@ The first AI Builder release adds an authenticated workspace at `/ai` with promp
 
 Set these in the **sixseven-backend** service's Render Environment page. Never commit API keys to GitHub or place them in frontend variables.
 
-- `AI_API_KEY` — secret API key for the selected provider. Keep it server-side only.
-- `AI_PROVIDER` — optional provider selector: `gemini` (default) or `openai`.
-- `AI_MODEL` — optional model name. Defaults to `gemini-2.5-flash` for Gemini or `gpt-4o-mini` for OpenAI-compatible providers.
-- `AI_API_BASE_URL` — used only when `AI_PROVIDER=openai`; defaults to `https://api.openai.com/v1`.
+- `AI_PROVIDER` — provider selector: `groq`, `gemini` (default), or `openai`.
+- `GROQ_API_KEY` — required when `AI_PROVIDER=groq`; keep it server-side only.
+- `AI_API_KEY` — required for Gemini and generic OpenAI-compatible providers; keep it server-side only.
+- `AI_MODEL` — optional model ID. Groq defaults to `llama-3.3-70b-versatile`; Gemini defaults to `gemini-2.5-flash`; generic OpenAI-compatible providers default to `gpt-4o-mini`.
+- `AI_API_BASE_URL` — used only for generic `openai` / `openai-compatible`; defaults to `https://api.openai.com/v1`. Groq uses its official endpoint directly.
 
 For a Google AI Studio Gemini key, set `AI_PROVIDER=gemini` (or leave it unset), put the key in `AI_API_KEY`, and optionally set `AI_MODEL=gemini-2.5-flash`. The backend calls Gemini's native `generateContent` endpoint with the `x-goog-api-key` header. Do not use an OpenAI Bearer header for a native Gemini API key.
 
-For an OpenAI-compatible provider, set `AI_PROVIDER=openai`, the provider's model in `AI_MODEL`, and its compatible API base in `AI_API_BASE_URL`.
+For Groq, set `AI_PROVIDER=groq` and `GROQ_API_KEY` in the Render backend environment. Optionally set `AI_MODEL=llama-3.3-70b-versatile`. The backend sends OpenAI-compatible chat-completion requests to `https://api.groq.com/openai/v1/chat/completions` using the `Authorization: Bearer` header. This follows Groq's official API reference and supported-model documentation. Check Groq's current model availability, rate limits, and pricing in its console before production use.
+
+For a generic OpenAI-compatible provider, set `AI_PROVIDER=openai`, the provider's model in `AI_MODEL`, and its compatible API base in `AI_API_BASE_URL`.
 
 The backend sends requests server-side. The browser never receives the provider key. Do not commit API keys or paste them into chat, source files, or logs. Review provider usage limits and billing with a parent/guardian before enabling paid usage. The feature returns a clear 503 message until `AI_API_KEY` is configured.
 
