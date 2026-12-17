@@ -52,7 +52,5 @@ Build a classic, established, professional technology business website (ZEROAXIS
 - **P2**: Invoice generator with company details + Udyam number.
 - **P3**: Announcement banner on homepage from the `announcement` content key.
 
-## Test credentials
-- Admin: zeroaxis.pvtltd.in@gmail.com / admin123
-- Owner admin: ayaanss2011@gmail.com / Ayaan@Zeroaxis1
-- Test customer: testcustomer@zeroaxis.in / Test@1234 (auto-created during backend testing; register any new customer via /register)
+## Test accounts
+Create dedicated test accounts in a non-production environment. Never store passwords, API keys, or other credentials in this repository. Any credentials previously committed to this document should be rotated; deleting them from the latest revision does not remove them from Git history.
