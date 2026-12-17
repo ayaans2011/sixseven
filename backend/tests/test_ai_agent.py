@@ -1,0 +1,36 @@
+import json
+import pytest
+from fastapi import HTTPException
+
+from services.ai_agent import validate_project_files
+
+
+def test_validate_project_files_accepts_basic_static_project():
+    result = validate_project_files(json.dumps({"files": {
+        "index.html": "<!doctype html><html><body>Hi</body></html>",
+        "styles.css": "body { color: black; }",
+        "src/main.js": "console.log('ready')",
+    }}))
+    assert set(result) == {"index.html", "styles.css", "src/main.js"}
+
+
+@pytest.mark.parametrize("path", ["../secret.txt", "/tmp/file.html", "src/../../x.js", ".env", ".env.local", "run.sh", "C:/secret.js"])
+def test_validate_project_files_rejects_unsafe_or_disallowed_paths(path):
+    with pytest.raises(HTTPException):
+        validate_project_files(json.dumps({"files": {path: "x", "index.html": "ok"}}))
+
+
+def test_validate_project_files_rejects_non_json():
+    with pytest.raises(HTTPException) as exc:
+        validate_project_files("not json")
+    assert exc.value.status_code == 502
+
+
+def test_validate_project_files_requires_entry_file():
+    with pytest.raises(HTTPException):
+        validate_project_files(json.dumps({"files": {"styles.css": "body{}"}}))
+
+
+def test_validate_project_files_accepts_fenced_json():
+    raw = '```json\n{"files":{"index.html":"<html></html>"}}\n```'
+    assert "index.html" in validate_project_files(raw)

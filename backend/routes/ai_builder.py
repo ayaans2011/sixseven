@@ -1,4 +1,7 @@
 import asyncio
+import io
+import json
+import zipfile
 import logging
 import os
 import re
@@ -9,10 +12,12 @@ from typing import Optional
 import requests
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from database import get_db
 from security import get_current_user, audit_log
+from services.ai_agent import generate_project_files, validate_project_files
 
 router = APIRouter(prefix="/api/ai", tags=["ai-builder"])
 logger = logging.getLogger(__name__)
@@ -334,3 +339,123 @@ async def get_usage(user: dict = Depends(get_current_user)):
         "revisions_used": revisions_used,
         "revisions_remaining": max(0, MAX_REVISIONS_PER_DAY - revisions_used),
     }
+
+
+
+class AgentGenerateIn(BaseModel):
+    prompt: str = Field(min_length=30, max_length=8000)
+    title: Optional[str] = Field(default=None, max_length=80)
+
+
+def _serialize_agent_project(project: dict) -> dict:
+    files = project.get("files") or {}
+    return {
+        "id": str(project["_id"]),
+        "title": project.get("title", "Untitled project"),
+        "prompt": project.get("prompt", ""),
+        "files": files,
+        "file_count": len(files),
+        "created_at": project.get("created_at"),
+    }
+
+
+@router.post("/agent/generate")
+async def generate_agent_project(data: AgentGenerateIn, user: dict = Depends(get_current_user)):
+    """Generate a validated multi-file source project. Generated code is never executed here."""
+    prompt = data.prompt.strip()
+    if len(prompt) < 30:
+        raise HTTPException(status_code=422, detail="Please describe the application in at least 30 non-space characters.")
+    db = get_db()
+    now = datetime.now(timezone.utc)
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+    used_today = await db.ai_projects.count_documents({
+        "user_id": user["id"],
+        "created_at": {"$gte": day_start},
+    })
+    if used_today >= MAX_GENERATIONS_PER_DAY:
+        raise HTTPException(status_code=429, detail=f"Daily limit reached ({MAX_GENERATIONS_PER_DAY} generations). Try again tomorrow.")
+
+    files = await asyncio.to_thread(generate_project_files, prompt)
+    title = (data.title or prompt.splitlines()[0][:80]).strip() or "Untitled project"
+    created_at = datetime.now(timezone.utc).isoformat()
+    project = {
+        "user_id": user["id"],
+        "title": title,
+        "prompt": prompt,
+        "files": files,
+        "project_type": "multi_file",
+        "created_at": created_at,
+    }
+    result = await db.ai_projects.insert_one(project)
+    project["_id"] = result.inserted_id
+    await audit_log("ai_agent_project_generated", user["id"], user.get("email"), "ai_project", str(result.inserted_id))
+    return {
+        "project": _serialize_agent_project(project),
+        "remaining_today": MAX_GENERATIONS_PER_DAY - used_today - 1,
+    }
+
+
+@router.get("/projects/{project_id}/files")
+async def get_agent_project_files(project_id: str, user: dict = Depends(get_current_user)):
+    try:
+        oid = ObjectId(project_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail="Project not found")
+    db = get_db()
+    project = await db.ai_projects.find_one(
+        {"_id": oid, "user_id": user["id"], "project_type": "multi_file"},
+        {"files": 1, "title": 1},
+    )
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return {"id": str(project["_id"]), "title": project.get("title", "Untitled project"),
+            "files": project.get("files", {}), "file_count": len(project.get("files", {}))}
+
+
+
+class AgentFilesUpdateIn(BaseModel):
+    files: dict[str, str]
+
+
+@router.put("/projects/{project_id}/files")
+async def update_agent_project_files(project_id: str, data: AgentFilesUpdateIn, user: dict = Depends(get_current_user)):
+    try:
+        oid = ObjectId(project_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail="Project not found")
+    files = validate_project_files(json.dumps({"files": data.files}))
+    db = get_db()
+    result = await db.ai_projects.update_one(
+        {"_id": oid, "user_id": user["id"], "project_type": "multi_file"},
+        {"$set": {"files": files, "updated_at": datetime.now(timezone.utc).isoformat()}},
+    )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return {"id": project_id, "files": files, "file_count": len(files)}
+
+
+@router.get("/projects/{project_id}/download")
+async def download_agent_project(project_id: str, user: dict = Depends(get_current_user)):
+    try:
+        oid = ObjectId(project_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail="Project not found")
+    db = get_db()
+    project = await db.ai_projects.find_one(
+        {"_id": oid, "user_id": user["id"], "project_type": "multi_file"},
+        {"files": 1, "title": 1},
+    )
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    files = validate_project_files(json.dumps({"files": project.get("files", {})}))
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+        for path, content in files.items():
+            bundle.writestr(path, content)
+    archive.seek(0)
+    filename = re.sub(r"[^a-zA-Z0-9_-]+", "-", project.get("title", "zeroaxis-project")).strip("-") or "zeroaxis-project"
+    return StreamingResponse(
+        archive,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}.zip"'},
+    )
