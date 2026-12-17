@@ -2,6 +2,7 @@ import asyncio
 import logging
 import os
 import re
+import time
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -87,16 +88,29 @@ def _generate_html(prompt: str, existing_html: Optional[str] = None) -> str:
             if not re.fullmatch(r"[A-Za-z0-9._-]+", model):
                 raise HTTPException(status_code=500, detail="AI_MODEL contains an invalid model name.")
             endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-            response = requests.post(
-                endpoint,
-                headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
-                json={
-                    "systemInstruction": {"parts": [{"text": system_prompt}]},
-                    "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-                    "generationConfig": {"temperature": 0.2, "maxOutputTokens": 4096},
-                },
-                timeout=(10, 90),
-            )
+            request_headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
+            request_body = {
+                "systemInstruction": {"parts": [{"text": system_prompt}]},
+                "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+                "generationConfig": {"temperature": 0.2, "maxOutputTokens": 4096},
+            }
+            # Gemini can return 503 during temporary serving-capacity spikes.
+            # Retry only 503 responses, with short bounded backoff (3 attempts total).
+            for attempt in range(3):
+                response = requests.post(
+                    endpoint,
+                    headers=request_headers,
+                    json=request_body,
+                    timeout=(10, 90),
+                )
+                if response.status_code != 503 or attempt == 2:
+                    break
+                delay = 2 ** attempt
+                logger.warning(
+                    "Gemini temporarily overloaded; retrying request: model=%s attempt=%s delay_seconds=%s",
+                    model, attempt + 1, delay,
+                )
+                time.sleep(delay)
         elif provider in {"openai", "openai-compatible"}:
             base_url = os.environ.get("AI_API_BASE_URL", "https://api.openai.com/v1").rstrip("/")
             endpoint = base_url if base_url.endswith("/chat/completions") else f"{base_url}/chat/completions"
@@ -125,6 +139,8 @@ def _generate_html(prompt: str, existing_html: Optional[str] = None) -> str:
             except (ValueError, AttributeError):
                 provider_error = "Non-JSON provider error"
             logger.error("AI provider request failed: provider=%s model=%s status=%s message=%s", provider, model, response.status_code, str(provider_error)[:300])
+            if response.status_code == 503 and provider == "gemini":
+                raise HTTPException(status_code=503, detail="Gemini is temporarily busy. ZEROAXIS retried automatically; please wait a minute and try again.")
             raise HTTPException(status_code=502, detail="The AI provider could not complete this generation. Check the provider configuration and try again.")
 
         payload = response.json()
