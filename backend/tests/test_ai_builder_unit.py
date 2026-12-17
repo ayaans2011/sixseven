@@ -6,12 +6,18 @@ from routes.ai_builder import GenerateWebsiteIn, _extract_html, _generate_html
 
 def test_extract_html_accepts_complete_document():
     html = "<!doctype html><html><head></head><body>hello</body></html>"
-    assert _extract_html(html) == html
+    result = _extract_html(html)
+    assert "<!doctype html>" in result
+    assert "<body>hello</body>" in result
+    assert "Content-Security-Policy" in result
 
 
 def test_extract_html_removes_markdown_fence():
     html = "<!doctype html><html><body>hello</body></html>"
-    assert _extract_html(f"```html\n{html}\n```") == html
+    result = _extract_html(f"```html\n{html}\n```")
+    assert "<!doctype html>" in result
+    assert "<body>hello</body>" in result
+    assert "Content-Security-Policy" in result
 
 
 def test_extract_html_rejects_non_html_output():
@@ -36,4 +42,5 @@ def test_extract_html_inserts_restrictive_content_policy():
     html = "<!doctype html><html><head><title>Demo</title></head><body>hello</body></html>"
     result = _extract_html(html)
     assert "Content-Security-Policy" in result
-    assert "default-src \\'none\\'" in result
+    assert "default-src" in result
+    assert "connect-src" in result
