@@ -32,6 +32,12 @@ def _extract_html(content: str) -> str:
         raise HTTPException(status_code=502, detail="The AI provider did not return a complete HTML page. Please try a clearer prompt.")
     if len(value) > MAX_HTML_CHARS:
         raise HTTPException(status_code=502, detail="The generated page was too large. Please shorten your prompt.")
+    # Enforce a restrictive policy in the downloaded document and its preview.
+    csp = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:; font-src data:; connect-src \'none\'; object-src \'none\'; base-uri \'none\'; form-action \'none\'">'
+    if re.search(r"<head\\b[^>]*>", value, re.IGNORECASE):
+        value = re.sub(r"(<head\\b[^>]*>)", lambda match: match.group(1) + csp, value, count=1, flags=re.IGNORECASE)
+    else:
+        value = re.sub(r"(<html\\b[^>]*>)", lambda match: match.group(1) + "<head>" + csp + "</head>", value, count=1, flags=re.IGNORECASE)
     return value
 
 
