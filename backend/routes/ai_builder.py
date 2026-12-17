@@ -1,4 +1,7 @@
 import asyncio
+import io
+import json
+import zipfile
 import logging
 import os
 import re
@@ -9,11 +12,12 @@ from typing import Optional
 import requests
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from database import get_db
 from security import get_current_user, audit_log
-from services.ai_agent import generate_project_files
+from services.ai_agent import generate_project_files, validate_project_files
 
 router = APIRouter(prefix="/api/ai", tags=["ai-builder"])
 logger = logging.getLogger(__name__)
@@ -406,3 +410,52 @@ async def get_agent_project_files(project_id: str, user: dict = Depends(get_curr
         raise HTTPException(status_code=404, detail="Project not found")
     return {"id": str(project["_id"]), "title": project.get("title", "Untitled project"),
             "files": project.get("files", {}), "file_count": len(project.get("files", {}))}
+
+
+
+class AgentFilesUpdateIn(BaseModel):
+    files: dict[str, str]
+
+
+@router.put("/projects/{project_id}/files")
+async def update_agent_project_files(project_id: str, data: AgentFilesUpdateIn, user: dict = Depends(get_current_user)):
+    try:
+        oid = ObjectId(project_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail="Project not found")
+    files = validate_project_files(json.dumps({"files": data.files}))
+    db = get_db()
+    result = await db.ai_projects.update_one(
+        {"_id": oid, "user_id": user["id"], "project_type": "multi_file"},
+        {"$set": {"files": files, "updated_at": datetime.now(timezone.utc).isoformat()}},
+    )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return {"id": project_id, "files": files, "file_count": len(files)}
+
+
+@router.get("/projects/{project_id}/download")
+async def download_agent_project(project_id: str, user: dict = Depends(get_current_user)):
+    try:
+        oid = ObjectId(project_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail="Project not found")
+    db = get_db()
+    project = await db.ai_projects.find_one(
+        {"_id": oid, "user_id": user["id"], "project_type": "multi_file"},
+        {"files": 1, "title": 1},
+    )
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    files = validate_project_files(json.dumps({"files": project.get("files", {})}))
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+        for path, content in files.items():
+            bundle.writestr(path, content)
+    archive.seek(0)
+    filename = re.sub(r"[^a-zA-Z0-9_-]+", "-", project.get("title", "zeroaxis-project")).strip("-") or "zeroaxis-project"
+    return StreamingResponse(
+        archive,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}.zip"'},
+    )
