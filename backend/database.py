@@ -41,6 +41,8 @@ async def ensure_indexes():
     await db.admin_login_challenges.create_index("token_hash", unique=True)
     await db.admin_login_challenges.create_index([("user_id", 1), ("purpose", 1), ("created_at", -1)])
     await db.services.create_index("slug", unique=True)
+    await db.ai_projects.create_index([("user_id", 1), ("created_at", -1)])
+    await db.ai_revisions.create_index([("user_id", 1), ("created_at", -1)])
     await db.enquiries.create_index("enquiry_number", unique=True)
     await db.enquiries.create_index("customer_id")
     await db.orders.create_index("order_number", unique=True)

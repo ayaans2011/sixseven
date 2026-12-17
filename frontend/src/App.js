@@ -16,6 +16,7 @@ import ActivateAccount from "@/pages/ActivateAccount";
 import AdminLogin from "@/pages/AdminLogin";
 import CustomerDashboard from "@/pages/CustomerDashboard";
 import AdminDashboard from "@/pages/AdminDashboard";
+import AIWorkspace from "@/pages/AIWorkspace";
 import "@/App.css";
 
 function OrdersRedirect() { return <Navigate to="/dashboard/orders" replace />; }
@@ -37,6 +38,7 @@ export default function App() {
           <Route path="/enquiry" element={<Enquiry />} />
           <Route path="/track" element={<TrackOrder />} />
           <Route path="/contact" element={<Contact />} />
+          <Route path="/ai" element={<ProtectedRoute><AIWorkspace /></ProtectedRoute>} />
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />
