@@ -13,6 +13,8 @@ export default function AIWorkspace() {
   const [opening, setOpening] = useState(false);
   const [remaining, setRemaining] = useState(5);
   const [showCode, setShowCode] = useState(false);
+  const [editedHtml, setEditedHtml] = useState("");
+  const [saving, setSaving] = useState(false);
 
   const loadProjects = async () => {
     try {
@@ -37,6 +39,7 @@ export default function AIWorkspace() {
     try {
       const { data } = await api.post("/ai/generate", { prompt: prompt.trim(), title: title.trim() || undefined });
       setProject(data.project);
+      setEditedHtml(data.project.html);
       setRemaining(data.remaining_today);
       await loadProjects();
       toast.success("Your website has been generated.");
@@ -52,6 +55,7 @@ export default function AIWorkspace() {
     try {
       const { data } = await api.get(`/ai/projects/${id}`);
       setProject(data);
+      setEditedHtml(data.html || "");
       setPrompt(data.prompt || "");
       setTitle(data.title || "");
       setShowCode(false);
@@ -62,9 +66,29 @@ export default function AIWorkspace() {
     }
   };
 
+  const saveChanges = async () => {
+    if (!project?.id || !editedHtml.trim()) return;
+    setSaving(true);
+    try {
+      const { data } = await api.put(`/ai/projects/${project.id}`, {
+        title: (title.trim() || project.title || "Untitled website"),
+        html: editedHtml,
+      });
+      setProject(data);
+      setEditedHtml(data.html);
+      setTitle(data.title);
+      await loadProjects();
+      toast.success("Your changes have been saved.");
+    } catch (error) {
+      toast.error(formatApiErrorDetail(error.response?.data?.detail) || "Could not save your changes.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const downloadHtml = () => {
     if (!project?.html) return;
-    const blob = new Blob([project.html], { type: "text/html;charset=utf-8" });
+    const blob = new Blob([editedHtml || project.html], { type: "text/html;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
@@ -141,6 +165,7 @@ export default function AIWorkspace() {
               <div className="flex items-center gap-2 text-sm font-semibold"><Monitor size={16} /> Preview</div>
               <div className="flex items-center gap-2">
                 {project && <button onClick={() => setShowCode(!showCode)} data-testid="ai-toggle-code" className="zx-btn-outline text-xs flex items-center gap-1"><Code2 size={14} /> {showCode ? "Preview" : "View code"}</button>}
+                {project && showCode && <button onClick={saveChanges} disabled={saving} data-testid="ai-save-html" className="zx-btn-primary text-xs flex items-center gap-1">{saving ? "Saving…" : "Save changes"}</button>}
                 {project && <button onClick={downloadHtml} data-testid="ai-download-html" className="zx-btn-primary text-xs flex items-center gap-1"><Download size={14} /> Download HTML</button>}
               </div>
             </div>
@@ -152,7 +177,7 @@ export default function AIWorkspace() {
               </div>
             ) : project ? (
               showCode ? (
-                <pre data-testid="ai-generated-code" className="p-5 text-xs leading-relaxed overflow-auto max-h-[700px] bg-[#0A1128] text-gray-100 whitespace-pre-wrap">{project.html}</pre>
+                <textarea data-testid="ai-generated-code" aria-label="Edit generated HTML" spellCheck={false} value={editedHtml} onChange={(event) => setEditedHtml(event.target.value)} className="w-full min-h-[700px] p-5 text-xs leading-relaxed overflow-auto bg-[#0A1128] text-gray-100 font-mono resize-y border-0 focus:outline-none" />
               ) : (
                 <iframe title={project.title || "Generated website preview"} data-testid="ai-preview-frame" sandbox="" referrerPolicy="no-referrer" srcDoc={project.html} className="w-full min-h-[560px] border-0 bg-white" />
               )
