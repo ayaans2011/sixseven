@@ -63,3 +63,75 @@ def test_content_security_policy_is_not_duplicated():
     first = _extract_html(html)
     second = _extract_html(first)
     assert second.count("Content-Security-Policy") == 1
+
+
+def test_generate_html_uses_native_gemini_api(monkeypatch):
+    from unittest.mock import Mock
+    import routes.ai_builder as ai_builder
+
+    monkeypatch.setenv("AI_API_KEY", "test-gemini-key")
+    monkeypatch.delenv("AI_PROVIDER", raising=False)
+    monkeypatch.delenv("AI_MODEL", raising=False)
+    response = Mock(status_code=200)
+    response.json.return_value = {
+        "candidates": [{
+            "content": {"parts": [{"text": "<!doctype html><html><body>Gemini page</body></html>"}]}
+        }]
+    }
+    request = Mock(return_value=response)
+    monkeypatch.setattr(ai_builder.requests, "post", request)
+
+    result = _generate_html("Create a small business website")
+
+    assert "Gemini page" in result
+    args, kwargs = request.call_args
+    assert args[0] == "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+    assert kwargs["headers"]["x-goog-api-key"] == "test-gemini-key"
+    assert "Authorization" not in kwargs["headers"]
+    assert kwargs["json"]["contents"][0]["parts"][0]["text"] == "Create a small business website"
+
+
+def test_generate_html_supports_openai_compatible_provider(monkeypatch):
+    from unittest.mock import Mock
+    import routes.ai_builder as ai_builder
+
+    monkeypatch.setenv("AI_API_KEY", "test-openai-key")
+    monkeypatch.setenv("AI_PROVIDER", "openai")
+    monkeypatch.setenv("AI_MODEL", "test-model")
+    response = Mock(status_code=200)
+    response.json.return_value = {
+        "choices": [{"message": {"content": "<!doctype html><html><body>OpenAI page</body></html>"}}]
+    }
+    request = Mock(return_value=response)
+    monkeypatch.setattr(ai_builder.requests, "post", request)
+
+    result = _generate_html("Create a small business website")
+
+    assert "OpenAI page" in result
+    args, kwargs = request.call_args
+    assert args[0] == "https://api.openai.com/v1/chat/completions"
+    assert kwargs["headers"]["Authorization"] == "Bearer test-openai-key"
+
+
+def test_generate_html_rejects_invalid_gemini_model(monkeypatch):
+    monkeypatch.setenv("AI_API_KEY", "test-gemini-key")
+    monkeypatch.setenv("AI_PROVIDER", "gemini")
+    monkeypatch.setenv("AI_MODEL", "bad/model")
+    with pytest.raises(HTTPException) as exc:
+        _generate_html("Create a small business website")
+    assert exc.value.status_code == 500
+
+
+def test_generate_html_handles_gemini_empty_response(monkeypatch):
+    from unittest.mock import Mock
+    import routes.ai_builder as ai_builder
+
+    monkeypatch.setenv("AI_API_KEY", "test-gemini-key")
+    monkeypatch.setenv("AI_PROVIDER", "gemini")
+    response = Mock(status_code=200)
+    response.json.return_value = {"candidates": []}
+    monkeypatch.setattr(ai_builder.requests, "post", Mock(return_value=response))
+
+    with pytest.raises(HTTPException) as exc:
+        _generate_html("Create a small business website")
+    assert exc.value.status_code == 502
