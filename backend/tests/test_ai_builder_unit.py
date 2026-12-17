@@ -113,6 +113,41 @@ def test_generate_html_supports_openai_compatible_provider(monkeypatch):
     assert kwargs["headers"]["Authorization"] == "Bearer test-openai-key"
 
 
+def test_generate_html_supports_groq_provider(monkeypatch):
+    from unittest.mock import Mock
+    import routes.ai_builder as ai_builder
+
+    monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
+    monkeypatch.delenv("AI_API_KEY", raising=False)
+    monkeypatch.setenv("AI_PROVIDER", "groq")
+    monkeypatch.delenv("AI_MODEL", raising=False)
+    response = Mock(status_code=200)
+    response.json.return_value = {
+        "choices": [{"message": {"content": "<!doctype html><html><body>Groq page</body></html>"}}]
+    }
+    request = Mock(return_value=response)
+    monkeypatch.setattr(ai_builder.requests, "post", request)
+
+    result = _generate_html("Create a small business website")
+
+    assert "Groq page" in result
+    args, kwargs = request.call_args
+    assert args[0] == "https://api.groq.com/openai/v1/chat/completions"
+    assert kwargs["headers"]["Authorization"] == "Bearer test-groq-key"
+    assert kwargs["json"]["model"] == "llama-3.3-70b-versatile"
+    assert kwargs["json"]["max_completion_tokens"] == 4096
+
+
+def test_groq_requires_its_own_server_side_key(monkeypatch):
+    monkeypatch.setenv("AI_PROVIDER", "groq")
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("AI_API_KEY", raising=False)
+    with pytest.raises(HTTPException) as exc:
+        _generate_html("Create a small business website")
+    assert exc.value.status_code == 503
+    assert "GROQ_API_KEY" in exc.value.detail
+
+
 def test_generate_html_rejects_invalid_gemini_model(monkeypatch):
     monkeypatch.setenv("AI_API_KEY", "test-gemini-key")
     monkeypatch.setenv("AI_PROVIDER", "gemini")
