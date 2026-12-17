@@ -113,7 +113,7 @@ export default function AIWorkspace() {
               <button type="submit" data-testid="ai-generate-button" disabled={loading || prompt.trim().length < 20} className="w-full min-h-11 flex items-center justify-center gap-2 bg-[#00509E] hover:bg-[#003E7A] disabled:opacity-50 text-white text-sm font-semibold rounded-sm px-4 py-3">
                 {loading ? <><Loader2 size={16} className="animate-spin" /> Generating website…</> : <><Sparkles size={16} /> Generate website <ArrowUpRight size={16} /></>}
               </button>
-              <p className="text-xs text-gray-500">Daily limit: {remaining} generation{remaining === 1 ? "" : "s"} remaining in this session. Generated pages are saved to your account.</p>
+              <p className="text-xs text-gray-500">Daily limit: {remaining} generation{remaining === 1 ? "" : "s"} remaining today. Generated pages are saved to your account.</p>
             </form>
 
             <section className="bg-white border border-[#E5E7EB] rounded-sm p-5">
