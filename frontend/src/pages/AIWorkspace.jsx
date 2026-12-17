@@ -24,6 +24,7 @@ export default function AIWorkspace() {
       const [projectResponse, usageResponse] = await Promise.all([api.get("/ai/projects"), api.get("/ai/usage")]);
       setProjects(projectResponse.data);
       setRemaining(usageResponse.data.remaining);
+      setRevisionsRemaining(usageResponse.data.revisions_remaining);
     } catch {
       // Keep the workspace usable even if project history is temporarily unavailable.
     }
@@ -166,7 +167,33 @@ export default function AIWorkspace() {
               <p className="text-xs text-gray-500">Daily limit: {remaining} generation{remaining === 1 ? "" : "s"} remaining today. Generated pages are saved to your account.</p>
             </form>
 
-            <section className="bg-white border border-[#E5E7EB] rounded-sm p-5">
+            
+            {project && (
+              <section className="bg-white border border-[#E5E7EB] rounded-sm p-5 space-y-3">
+                <h2 className="font-semibold text-sm flex items-center gap-2"><Sparkles size={16} className="text-[#00509E]" /> Improve with AI</h2>
+                <textarea
+                  data-testid="ai-revision-instruction"
+                  value={revisionInstruction}
+                  onChange={(event) => setRevisionInstruction(event.target.value)}
+                  maxLength={2000}
+                  rows={3}
+                  placeholder="Example: Make the hero section more modern and add a testimonials section."
+                  className="w-full border border-[#D1D5DB] rounded-sm p-3 text-sm resize-y focus:outline-none focus:ring-1 focus:ring-[#00509E]"
+                />
+                <button
+                  type="button"
+                  onClick={reviseWithAI}
+                  disabled={revising || revisionInstruction.trim().length < 10}
+                  data-testid="ai-revise-button"
+                  className="w-full min-h-10 flex items-center justify-center gap-2 bg-[#00509E] hover:bg-[#003E7A] disabled:opacity-50 text-white text-sm font-semibold rounded-sm px-4 py-2"
+                >
+                  {revising ? <><Loader2 size={15} className="animate-spin" /> Updating website…</> : <><Sparkles size={15} /> Improve website with AI</>}
+                </button>
+                <p className="text-xs text-gray-500">{revisionsRemaining} AI revisions remaining today.</p>
+              </section>
+            )}
+
+<section className="bg-white border border-[#E5E7EB] rounded-sm p-5">
               <div className="flex items-center justify-between mb-3">
                 <h2 className="font-semibold text-sm flex items-center gap-2"><FolderOpen size={16} /> Recent projects</h2>
                 <button onClick={loadProjects} data-testid="ai-refresh-projects" className="text-xs text-[#00509E] hover:underline">Refresh</button>
