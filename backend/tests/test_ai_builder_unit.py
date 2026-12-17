@@ -30,3 +30,10 @@ def test_generate_html_requires_server_side_api_key(monkeypatch):
 def test_generate_input_enforces_prompt_minimum():
     with pytest.raises(Exception):
         GenerateWebsiteIn(prompt="too short")
+
+
+def test_extract_html_inserts_restrictive_content_policy():
+    html = "<!doctype html><html><head><title>Demo</title></head><body>hello</body></html>"
+    result = _extract_html(html)
+    assert "Content-Security-Policy" in result
+    assert "default-src \\'none\\'" in result
