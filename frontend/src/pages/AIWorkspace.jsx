@@ -154,7 +154,7 @@ export default function AIWorkspace() {
               showCode ? (
                 <pre data-testid="ai-generated-code" className="p-5 text-xs leading-relaxed overflow-auto max-h-[700px] bg-[#0A1128] text-gray-100 whitespace-pre-wrap">{project.html}</pre>
               ) : (
-                <iframe title={project.title || "Generated website preview"} data-testid="ai-preview-frame" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={project.html} className="w-full min-h-[560px] border-0 bg-white" />
+                <iframe title={project.title || "Generated website preview"} data-testid="ai-preview-frame" sandbox="" referrerPolicy="no-referrer" srcDoc={project.html} className="w-full min-h-[560px] border-0 bg-white" />
               )
             ) : (
               <div className="min-h-[560px] flex flex-col items-center justify-center text-center p-8">
