@@ -34,13 +34,13 @@ export default function Home() {
         <div className="container-page grid grid-cols-1 md:grid-cols-2 gap-10 py-12 md:py-16 items-center">
           <div className="zx-fade-in">
             <div className="text-xs font-semibold tracking-widest text-[#00509E] uppercase mb-3">
-              {hero.tagline || "Established Technology & Digital Services"}
+              {hero.tagline || "ZEROAXIS Digital Consultancy"}
             </div>
             <h1 className="font-serif text-3xl md:text-4xl lg:text-5xl font-bold text-[#0A1128] leading-tight">
               {hero.headline || "Reliable technology work, delivered the traditional way."}
             </h1>
             <p className="mt-4 text-[#4B5563] text-base leading-relaxed">
-              {hero.subtext || "Zeroaxis provides technology and digital services with a focus on quality, accountability and long-term reliability."}
+              {hero.subtext || "We design and build websites, software and practical digital solutions for businesses and organisations."}
             </p>
             <div className="mt-6 flex flex-wrap gap-3">
               <Link to="/enquiry" data-testid="hero-enquiry-btn" className="zx-btn-primary">Submit an Enquiry <ArrowRight size={16} /></Link>
