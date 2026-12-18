@@ -180,6 +180,45 @@ def _validate_backend_requirements(content: str) -> None:
             raise DaytonaPreviewError("Backend requirements must use package names and version pins only.")
 
 
+NODE_VERSION = "22.14.0"
+NODE_RUNTIME_DIR = f"/tmp/zeroaxis-node-v{NODE_VERSION}"
+
+
+def _ensure_node_runtime(sandbox: Any, cwd: str) -> str:
+    """Install a pinned, checksum-verified Node.js runtime in the ephemeral sandbox."""
+    archive_name = f"node-v{NODE_VERSION}-linux-$(uname -m).tar.xz"
+    command = f"""
+set -eu
+case "$(uname -m)" in
+  x86_64|amd64) NODE_ARCH=x64 ;;
+  aarch64|arm64) NODE_ARCH=arm64 ;;
+  *) echo "Unsupported sandbox CPU architecture: $(uname -m)" >&2; exit 2 ;;
+esac
+ARCHIVE_NAME="node-v{NODE_VERSION}-linux-$NODE_ARCH.tar.xz"
+NODE_DIR="{NODE_RUNTIME_DIR}"
+if [ ! -x "$NODE_DIR/bin/node" ] || [ ! -x "$NODE_DIR/bin/npm" ]; then
+  mkdir -p /tmp/zeroaxis-node-download "$NODE_DIR"
+  cd /tmp/zeroaxis-node-download
+  curl -fsSL "https://nodejs.org/dist/v{NODE_VERSION}/SHASUMS256.txt" -o SHASUMS256.txt
+  curl -fsSL "https://nodejs.org/dist/v{NODE_VERSION}/$ARCHIVE_NAME" -o "$ARCHIVE_NAME"
+  EXPECTED="$(awk -v file="$ARCHIVE_NAME" '$2 == file {{print $1}}' SHASUMS256.txt)"
+  if [ -z "$EXPECTED" ]; then echo "Node.js checksum entry is missing" >&2; exit 3; fi
+  echo "$EXPECTED  $ARCHIVE_NAME" | sha256sum -c -
+  tar -xJf "$ARCHIVE_NAME" --strip-components=1 -C "$NODE_DIR"
+fi
+"$NODE_DIR/bin/node" --version
+"$NODE_DIR/bin/npm" --version
+"""
+    result = sandbox.process.run(command, cwd=cwd, timeout=150, execution_timeout=150)
+    if _result_exit_code(result) != 0:
+        detail = (getattr(result, "stderr", "") or getattr(result, "output", "") or "")[:800]
+        raise DaytonaPreviewError(
+            "ZEROAXIS could not prepare its Node.js runtime in this Daytona sandbox. "
+            f"Please retry the preview. {detail}"
+        )
+    return f"export PATH={NODE_RUNTIME_DIR}/bin:$PATH"
+
+
 def _result_exit_code(result: Any) -> int | None:
     return getattr(result, "exit_code", None)
 
@@ -231,14 +270,10 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
             package_json = files.get(package_json_path) if package_json_path else None
             build_status = "not_applicable"
             if package_json:
-                runtime_check = sandbox.process.run(
-                    "node --version && npm --version", cwd=frontend_cwd, timeout=15, execution_timeout=15
-                )
-                if _result_exit_code(runtime_check) != 0:
-                    raise DaytonaPreviewError("This Daytona sandbox image does not include Node.js and npm.")
+                node_path_prefix = _ensure_node_runtime(sandbox, frontend_cwd)
                 # Lifecycle scripts are disabled during dependency installation.
                 install = sandbox.process.run(
-                    "npm install --ignore-scripts --no-audit --no-fund --no-progress",
+                    f"{node_path_prefix} && npm install --ignore-scripts --no-audit --no-fund --no-progress",
                     cwd=frontend_cwd,
                     timeout=180,
                     execution_timeout=180,
@@ -258,7 +293,7 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
                 build_script = scripts.get("build")
                 if build_script:
                     build = sandbox.process.run(
-                        "npm run build",
+                        f"{node_path_prefix} && npm run build",
                         cwd=frontend_cwd,
                         timeout=120,
                         execution_timeout=120,
@@ -291,7 +326,7 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
             backend_enabled = bool(backend_module and backend_requirements)
             frontend_port = FRONTEND_UPSTREAM_PORT if backend_enabled else PREVIEW_PORT
             if server_kind == "npm":
-                server_command = f"npm run dev -- --host 0.0.0.0 --port {frontend_port} --strictPort"
+                server_command = f"{node_path_prefix} && npm run dev -- --host 0.0.0.0 --port {frontend_port} --strictPort"
             else:
                 server_command = f"python3 -m http.server {frontend_port} --bind 0.0.0.0"
             if backend_enabled:
