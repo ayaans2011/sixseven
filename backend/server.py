@@ -146,15 +146,7 @@ async def _seed_default_services():
 @app.on_event("startup")
 async def startup():
     await ensure_indexes()
-    try:
-        from routes.files import init_storage
-        key = init_storage()
-        if key:
-            logger.info("Object storage initialized")
-        else:
-            logger.warning("Object storage not initialized — file uploads will 503 until fixed")
-    except Exception as e:
-        logger.error(f"Storage init error: {e}")
+    logger.info("File attachments use the configured MongoDB GridFS store.")
     admin_email = os.environ.get("ADMIN_EMAIL", "").strip()
     admin_password = os.environ.get("ADMIN_PASSWORD", "")
     if admin_email and admin_password:

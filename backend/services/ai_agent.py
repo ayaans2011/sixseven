@@ -6,6 +6,7 @@ model-generated code; isolated build/test execution is a later, separately revie
 import json
 import os
 import re
+import time
 from typing import Dict
 
 import requests
@@ -115,16 +116,39 @@ def _request_project_json(prompt: str) -> str:
                 base_url = os.environ.get("AI_API_BASE_URL", "https://api.openai.com/v1").rstrip("/")
                 model = model or "gpt-4o-mini"
             endpoint = base_url if base_url.endswith("/chat/completions") else f"{base_url}/chat/completions"
-            response = requests.post(
-                endpoint,
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                json={"model": model, "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": prompt},
-                ], "temperature": 0.1, "max_completion_tokens": 16000,
-                    "response_format": {"type": "json_object"}},
-                timeout=(10, 120),
-            )
+            request_body = {"model": model, "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": prompt},
+            ], "temperature": 0.1, "max_completion_tokens": 3500,
+                "response_format": {"type": "json_object"}}
+            response = None
+            for attempt in range(3):
+                response = requests.post(
+                    endpoint,
+                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                    json=request_body,
+                    timeout=(10, 120),
+                )
+                if response.status_code != 429 or attempt == 2:
+                    break
+                time.sleep(2 ** attempt)
+            # Some compatible providers intermittently fail strict JSON mode.
+            # Retry once without the response_format constraint; validate the
+            # returned file map with validate_project_files before storing it.
+            if response.status_code == 400:
+                try:
+                    provider_message = response.json().get("error", {}).get("message", "")
+                except (ValueError, AttributeError):
+                    provider_message = ""
+                if "failed to generate json" in str(provider_message).lower():
+                    fallback_body = dict(request_body)
+                    fallback_body.pop("response_format", None)
+                    response = requests.post(
+                        endpoint,
+                        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                        json=fallback_body,
+                        timeout=(10, 120),
+                    )
         else:
             raise HTTPException(status_code=500, detail="Unsupported AI_PROVIDER.")
         if response.status_code >= 400:
