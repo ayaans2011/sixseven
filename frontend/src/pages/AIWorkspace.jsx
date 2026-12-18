@@ -158,7 +158,6 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
   const [followupInstruction, setFollowupInstruction] = useState("");
   const [followupLoading, setFollowupLoading] = useState(false);
   const [opening, setOpening] = useState(false);
-  const [remaining, setRemaining] = useState(null);
   const [creditBalance, setCreditBalance] = useState(null);
   const [paymentsEnabled, setPaymentsEnabled] = useState(false);
   const [topupOrderId, setTopupOrderId] = useState("");
@@ -170,7 +169,6 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
   const [saving, setSaving] = useState(false);
   const [revisionInstruction, setRevisionInstruction] = useState("");
   const [revising, setRevising] = useState(false);
-  const [revisionsRemaining, setRevisionsRemaining] = useState(5);
   const [repairInstruction, setRepairInstruction] = useState("Fix the errors while preserving the existing features.");
   const [errorMessage, setErrorMessage] = useState("");
   const [repairing, setRepairing] = useState(false);
@@ -212,8 +210,6 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
     try {
       const [projectResponse, usageResponse, walletResponse] = await Promise.all([api.get("/ai/projects"), api.get("/ai/usage"), api.get("/ai/credits/wallet")]);
       setProjects(projectResponse.data);
-      setRemaining(usageResponse.data.remaining);
-      setRevisionsRemaining(usageResponse.data.revisions_remaining);
       setCreditBalance(walletResponse.data.balance);
       setPaymentsEnabled(Boolean(walletResponse.data.payments_enabled));
       try {
