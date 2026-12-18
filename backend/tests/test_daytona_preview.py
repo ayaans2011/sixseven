@@ -163,6 +163,65 @@ def test_daytona_preview_rejects_project_above_new_file_limit():
     with pytest.raises(daytona_preview.DaytonaPreviewError, match="invalid number of files"):
         daytona_preview._validate_files(files)
 
+
+def test_daytona_preview_names_processes_for_diagnostics(monkeypatch):
+    monkeypatch.setenv("DAYTONA_API_KEY", "test-key")
+    sandbox = FakeSandbox()
+    install_fake_sdk(monkeypatch, sandbox)
+    daytona_preview.create_daytona_preview(
+        {
+            "index.html": "<div id='root'></div>",
+            "package.json": '{"scripts":{"dev":"vite"},"dependencies":{"vite":"latest"}}',
+            "backend/main.py": "from fastapi import FastAPI\napp = FastAPI()",
+            "backend/requirements.txt": "fastapi\nuvicorn",
+        },
+        "project-named-processes",
+    )
+    names = {kwargs.get("name") for _, kwargs in sandbox.commands}
+    assert {"zeroaxis-frontend", "zeroaxis-backend", "zeroaxis-gateway"} <= names
+
+
+def test_diagnostics_reads_process_state_and_redacts_secrets(monkeypatch):
+    monkeypatch.setenv("DAYTONA_API_KEY", "test-key")
+
+    class FakeHandle:
+        def logs(self, limit=None):
+            return SimpleNamespace(items=[
+                SimpleNamespace(channel="stderr", data="Authorization: Bearer abc123secret\nAPI_KEY=sk-abcdefghijklmnop\n")
+            ])
+
+    infos = [
+        SimpleNamespace(id="p1", name="zeroaxis-frontend", state="running", exit_code=None),
+        SimpleNamespace(id="p2", name="zeroaxis-backend", state="running", exit_code=None),
+        SimpleNamespace(id="p3", name="zeroaxis-gateway", state="running", exit_code=None),
+    ]
+    sandbox = SimpleNamespace(
+        state="started",
+        process=SimpleNamespace(
+            list=lambda state: SimpleNamespace(items=infos),
+            connect=lambda process_id: FakeHandle(),
+        ),
+        ports=SimpleNamespace(is_in_use=lambda port: True),
+    )
+    client = SimpleNamespace(v2=SimpleNamespace(get=lambda sandbox_id: sandbox))
+    client.__enter__ = lambda self: self
+    client.__exit__ = lambda self, *_args: False
+    monkeypatch.setitem(sys.modules, "daytona", SimpleNamespace(Daytona=lambda: client))
+
+    result = daytona_preview.inspect_daytona_preview("sandbox-test-123")
+    assert result["health"] == "healthy"
+    assert result["issues"] == []
+    all_logs = " ".join(item["logs"] for item in result["processes"])
+    assert "abc123secret" not in all_logs
+    assert "sk-abcdefghijklmnop" not in all_logs
+    assert "[REDACTED]" in all_logs
+
+
+def test_diagnostics_requires_sandbox_id(monkeypatch):
+    monkeypatch.setenv("DAYTONA_API_KEY", "test-key")
+    with pytest.raises(daytona_preview.DaytonaPreviewError, match="reference is invalid"):
+        daytona_preview.inspect_daytona_preview("")
+
 def test_daytona_preview_starts_conventional_fastapi_backend(monkeypatch):
     monkeypatch.setenv("DAYTONA_API_KEY", "test-key")
     sandbox = FakeSandbox()
