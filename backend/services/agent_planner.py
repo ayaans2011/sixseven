@@ -96,7 +96,7 @@ def create_agent_plan(prompt: str) -> dict[str, Any]:
                 json={
                     "systemInstruction": {"parts": [{"text": system}]},
                     "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                    "generationConfig": {"temperature": 0.1, "maxOutputTokens": 5000},
+                    "generationConfig": {"temperature": 0.1, "maxOutputTokens": 2048},
                 },
                 timeout=(10, 75),
             )
@@ -118,7 +118,7 @@ def create_agent_plan(prompt: str) -> dict[str, Any]:
                     "model": model,
                     "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
                     "temperature": 0.1,
-                    "max_completion_tokens": 5000,
+                    "max_completion_tokens": 2048,
                 },
                 timeout=(10, 75),
             )
