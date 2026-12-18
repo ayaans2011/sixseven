@@ -6,7 +6,7 @@ export default function Footer() {
       <div className="container-page py-10 grid grid-cols-1 md:grid-cols-4 gap-8">
         <div>
           <div className="font-serif text-xl font-bold text-white">ZEROAXIS</div>
-          <p className="text-xs mt-2 text-[#94A3B8]">Technology &amp; Digital Services. Established 2020.</p>
+          <p className="text-xs mt-2 text-[#94A3B8]">Digital Consultancy for websites, software and digital solutions.</p>
           <p className="text-xs mt-2 text-[#94A3B8]">Main Programmers: Team Zeroaxis</p>
         </div>
         <div>
@@ -35,7 +35,7 @@ export default function Footer() {
       <div className="border-t border-[#1E2A44]">
         <div className="container-page py-4 text-xs text-[#94A3B8] flex flex-col md:flex-row justify-between gap-2">
           <span>© {new Date().getFullYear()} Zeroaxis.2025 All rights reserved.</span>
-          <span>Built and maintained by Zeroaxis.</span>
+          <span>ZEROAXIS Digital Consultancy.</span>
         </div>
       </div>
     </footer>
