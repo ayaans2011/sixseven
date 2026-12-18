@@ -34,6 +34,9 @@ export default function AIWorkspace() {
   const [revisionInstruction, setRevisionInstruction] = useState("");
   const [revising, setRevising] = useState(false);
   const [revisionsRemaining, setRevisionsRemaining] = useState(5);
+  const [repairInstruction, setRepairInstruction] = useState("Fix the errors while preserving the existing features.");
+  const [errorMessage, setErrorMessage] = useState("");
+  const [repairing, setRepairing] = useState(false);
 
   const previewDocument = useMemo(() => makeStaticPreview(files), [files]);
 
@@ -168,6 +171,26 @@ export default function AIWorkspace() {
 
   const updateActiveFile = (value) => setFiles((current) => ({ ...current, [activeFile]: value }));
 
+  const repairProject = async () => {
+    if (!project?.id || project.project_type !== "multi_file" || errorMessage.trim().length < 5 || repairInstruction.trim().length < 10) {
+      toast.error("Add the error message and a repair instruction.");
+      return;
+    }
+    setRepairing(true);
+    try {
+      const { data } = await api.post(`/ai/projects/${project.id}/repair`, {
+        instruction: repairInstruction.trim(),
+        error_message: errorMessage.trim(),
+      });
+      setFiles(data.files || {});
+      setActiveFile(Object.keys(data.files || {})[0] || "");
+      setErrorMessage("");
+      toast.success("AI repair proposal generated. Review the files and save when ready.");
+    } catch (error) {
+      toast.error(formatApiErrorDetail(error.response?.data?.detail) || "AI repair failed.");
+    } finally { setRepairing(false); }
+  };
+
   return (
     <div className="min-h-screen bg-[#F8F9FA] text-[#0A1128]">
       <header className="h-16 bg-white border-b border-[#E5E7EB]">
@@ -212,6 +235,18 @@ export default function AIWorkspace() {
               </button>
               <p className="text-xs text-gray-500">Daily limit: {remaining} generations remaining. Projects are saved to your account.</p>
             </form>
+
+            {project?.project_type === "multi_file" && (
+              <section className="bg-white border border-[#E5E7EB] rounded-sm p-5 space-y-3">
+                <h2 className="font-semibold text-sm flex items-center gap-2"><Sparkles size={16} className="text-[#00509E]" /> Fix a project error with AI</h2>
+                <p className="text-xs text-gray-500">Paste a build or runtime error from your own testing. ZEROAXIS will propose corrected source files; review them before saving.</p>
+                <textarea value={errorMessage} onChange={(event) => setErrorMessage(event.target.value)} maxLength={8000} rows={4} placeholder="Paste the error message here…" className="w-full border border-[#D1D5DB] rounded-sm p-3 text-sm resize-y" />
+                <textarea value={repairInstruction} onChange={(event) => setRepairInstruction(event.target.value)} maxLength={2000} rows={2} placeholder="What should the AI fix?" className="w-full border border-[#D1D5DB] rounded-sm p-3 text-sm resize-y" />
+                <button type="button" onClick={repairProject} disabled={repairing || errorMessage.trim().length < 5 || repairInstruction.trim().length < 10} className="w-full min-h-10 flex items-center justify-center gap-2 bg-[#00509E] text-white text-sm font-semibold rounded-sm px-4 py-2">
+                  {repairing ? <><Loader2 size={15} className="animate-spin" /> Repairing files…</> : <><Sparkles size={15} /> Suggest AI repair</>}
+                </button>
+              </section>
+            )}
 
             {project?.project_type === "html" && (
               <section className="bg-white border border-[#E5E7EB] rounded-sm p-5 space-y-3">
