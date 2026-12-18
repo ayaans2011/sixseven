@@ -4,6 +4,7 @@ This module does not execute project code or create Render resources. It prepare
 small source-only bundles and makes runtime prerequisites explicit.
 """
 import importlib.util
+import ipaddress
 import os
 import re
 from pathlib import PurePosixPath
@@ -87,7 +88,19 @@ def prepare_runtime_bundle(files: Mapping[str, str]) -> dict:
 def _valid_https_url(value: str) -> bool:
     try:
         parsed = urlparse(value)
-        return parsed.scheme == "https" and bool(parsed.hostname) and not parsed.username and not parsed.password
+        host = (parsed.hostname or "").lower().rstrip(".")
+        if parsed.scheme != "https" or not host or parsed.username or parsed.password:
+            return False
+        if host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
+            return False
+        try:
+            address = ipaddress.ip_address(host)
+            if (address.is_private or address.is_loopback or address.is_link_local
+                    or address.is_multicast or address.is_unspecified or address.is_reserved):
+                return False
+        except ValueError:
+            pass
+        return True
     except (TypeError, ValueError):
         return False
 
