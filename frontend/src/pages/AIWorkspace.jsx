@@ -623,41 +623,37 @@ export default function AIWorkspace() {
     } finally { setRepairing(false); }
   };
 
-  const inspectScreenshot = (event) => {
-    const file = event.target.files?.[0];
+  const inspectScreenshot = async (event) => {
+    const selected = Array.from(event.target.files || []);
     event.target.value = "";
-    if (!file || !project?.id || project.project_type !== "multi_file") return;
-    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > 4 * 1024 * 1024) {
-      toast.error("Choose a PNG, JPEG or WebP screenshot smaller than 4 MB.");
-      return;
+    if (!selected.length || !project?.id || project.project_type !== "multi_file") return;
+    if (selected.length > 3) { toast.error("Choose at most three screenshots: desktop, tablet and mobile."); return; }
+    if (selected.some((file) => !["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > 4 * 1024 * 1024)) {
+      toast.error("Each screenshot must be PNG, JPEG or WebP and smaller than 4 MB."); return;
     }
-    const viewport = previewWidth === "100%" ? "desktop" : previewWidth === "768px" ? "tablet" : "mobile";
-    const reader = new FileReader();
-    reader.onerror = () => toast.error("Could not read the screenshot file.");
-    reader.onload = async () => {
-      const dataUrl = String(reader.result || "");
-      const screenshot_base64 = dataUrl.split(",")[1];
-      if (!screenshot_base64) {
-        toast.error("The screenshot could not be encoded.");
-        return;
-      }
-      setVisualInspecting(true);
-      setVisualReport(null);
-      try {
-        const { data } = await api.post(`/ai/projects/${project.id}/visual-inspect`, {
-          screenshot_base64,
-          mime_type: file.type,
-          viewport,
-        });
-        setVisualReport(data.report);
-        toast.success("Visual inspection completed.");
-      } catch (error) {
-        toast.error(formatApiErrorDetail(error.response?.data?.detail) || "Visual inspection failed.");
-      } finally {
-        setVisualInspecting(false);
-      }
-    };
-    reader.readAsDataURL(file);
+    const readScreenshot = (file, index) => new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("Could not read one of the screenshot files."));
+      reader.onload = () => {
+        const dataUrl = String(reader.result || "");
+        const screenshot_base64 = dataUrl.split(",")[1];
+        if (!screenshot_base64) return reject(new Error("A screenshot could not be encoded."));
+        const name = file.name.toLowerCase();
+        const viewport = name.includes("mobile") ? "mobile" : name.includes("tablet") ? "tablet" : name.includes("desktop") ? "desktop" : ["desktop", "tablet", "mobile"][index];
+        resolve({ screenshot_base64, mime_type: file.type, viewport });
+      };
+      reader.readAsDataURL(file);
+    });
+    setVisualInspecting(true);
+    setVisualReport(null);
+    try {
+      const screenshots = await Promise.all(selected.map(readScreenshot));
+      const response = await api.post("/ai/projects/" + project.id + "/visual-inspect-batch", { screenshots });
+      setVisualReport(response.data.report);
+      toast.success("Visual inspection completed for " + response.data.reports.length + " viewport(s).");
+    } catch (error) {
+      toast.error(formatApiErrorDetail(error.response?.data?.detail) || error.message || "Visual inspection failed.");
+    } finally { setVisualInspecting(false); }
   };
 
   const repairFromVisualReport = async () => {
@@ -795,8 +791,8 @@ export default function AIWorkspace() {
             {project?.project_type === "multi_file" && (
               <section className="bg-white border border-[#E5E7EB] rounded-sm p-5 space-y-3" data-testid="ai-visual-inspector">
                 <h2 className="font-semibold text-sm flex items-center gap-2"><Sparkles size={16} className="text-[#00509E]" /> Visual quality inspector</h2>
-                <p className="text-xs text-gray-500">Capture the current preview at the selected desktop, tablet or mobile width, then upload it. The image is analyzed to review layout, spacing and visual consistency; ZEROAXIS does not save it. Avoid screenshots containing passwords or private information. This is not an automatic browser test.</p>
-                <input type="file" accept="image/png,image/jpeg,image/webp" onChange={inspectScreenshot} disabled={visualInspecting} aria-label="Upload preview screenshot" className="w-full text-xs file:mr-3 file:rounded-sm file:border-0 file:bg-blue-50 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-[#00509E] hover:file:bg-blue-100" />
+                <p className="text-xs text-gray-500">Capture screenshots of the running preview at desktop, tablet and mobile widths, then select up to three images together. Name files desktop, tablet or mobile to label them automatically; otherwise they are assigned in that order. Images are analyzed but not saved. Avoid screenshots containing passwords or private information. This is visual AI review, not automated browser interaction testing.</p>
+                <input type="file" accept="image/png,image/jpeg,image/webp" multiple onChange={inspectScreenshot} disabled={visualInspecting} aria-label="Upload up to three viewport screenshots" className="w-full text-xs file:mr-3 file:rounded-sm file:border-0 file:bg-blue-50 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-[#00509E] hover:file:bg-blue-100" />
                 {visualInspecting && <p className="text-xs text-[#00509E]">Analyzing screenshot…</p>}
                 {visualReport && (
                   <div className="space-y-3 border-t border-[#E5E7EB] pt-3" aria-live="polite">

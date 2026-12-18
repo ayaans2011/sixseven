@@ -126,3 +126,39 @@ def analyze_screenshot(image_bytes: bytes, mime_type: str, project_prompt: str, 
     except (ValueError, KeyError, IndexError, TypeError, AttributeError):
         raise HTTPException(status_code=502, detail="Gemini returned an unreadable visual inspection response.")
     return _parse_report(text)
+
+
+def combine_viewport_reports(reports: list[dict]) -> dict:
+    """Combine successful per-viewport reports without implying untested coverage."""
+    if not isinstance(reports, list) or not 1 <= len(reports) <= 3:
+        raise ValueError("Expected between one and three viewport reports.")
+    valid = []
+    for item in reports:
+        if not isinstance(item, dict) or item.get("viewport") not in {"desktop", "tablet", "mobile", "unspecified"}:
+            raise ValueError("A viewport report is invalid.")
+        report = item.get("report")
+        if not isinstance(report, dict) or isinstance(report.get("score"), bool) or not isinstance(report.get("score"), (int, float)):
+            raise ValueError("A viewport report has no valid score.")
+        if not isinstance(report.get("findings"), list) or not isinstance(report.get("summary"), str):
+            raise ValueError("A viewport report is incomplete.")
+        valid.append(item)
+    scores = [item["report"]["score"] for item in valid]
+    findings = []
+    for item in valid:
+        for finding in item["report"]["findings"]:
+            if not isinstance(finding, dict):
+                continue
+            findings.append({
+                **finding,
+                "title": f"[{item['viewport']}] {str(finding.get('title', 'Finding'))}"[:120],
+            })
+    return {
+        "score": round(sum(scores) / len(scores)),
+        "summary": " | ".join(f"{item['viewport']}: {item['report']['summary']}" for item in valid)[:1000],
+        "findings": findings[:12],
+        "limitations": (
+            "AI visual estimates from user-supplied screenshots only. This does not run browser "
+            "interaction, accessibility, or automated responsive tests. Only the uploaded viewports were inspected."
+        ),
+        "viewports_inspected": [item["viewport"] for item in valid],
+    }
