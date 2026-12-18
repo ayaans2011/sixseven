@@ -25,9 +25,15 @@ def validate_project_files(raw: str) -> Dict[str, str]:
     if fenced:
         value = fenced.group(1).strip()
     try:
-        payload = json.loads(value)
+        # Accept a valid JSON object even if a provider adds a short preamble.
+        # The file map is still validated below before it can be stored.
+        decoder = json.JSONDecoder()
+        start = value.find("{")
+        if start < 0:
+            raise ValueError("No JSON object found")
+        payload, _ = decoder.raw_decode(value[start:])
     except (TypeError, ValueError):
-        raise HTTPException(status_code=502, detail="The AI returned an invalid project-file response. Please try again.")
+        raise HTTPException(status_code=502, detail="The AI returned malformed project JSON. Please try again.")
     if not isinstance(payload, dict) or not isinstance(payload.get("files"), dict):
         raise HTTPException(status_code=502, detail="The AI response must contain a files object.")
     files = payload["files"]
@@ -91,7 +97,11 @@ def _request_project_json(prompt: str) -> str:
                 json={
                     "systemInstruction": {"parts": [{"text": system_prompt}]},
                     "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                    "generationConfig": {"temperature": 0.15, "maxOutputTokens": 16000},
+                    "generationConfig": {
+                        "temperature": 0.1,
+                        "maxOutputTokens": 16000,
+                        "responseMimeType": "application/json",
+                    },
                 },
                 timeout=(10, 120),
             )
@@ -109,7 +119,8 @@ def _request_project_json(prompt: str) -> str:
                 json={"model": model, "messages": [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": prompt},
-                ], "temperature": 0.15, "max_completion_tokens": 16000},
+                ], "temperature": 0.1, "max_completion_tokens": 16000,
+                    "response_format": {"type": "json_object"}},
                 timeout=(10, 120),
             )
         else:
@@ -145,4 +156,27 @@ def _request_project_json(prompt: str) -> str:
 
 
 def generate_project_files(prompt: str) -> Dict[str, str]:
-    return validate_project_files(_request_project_json(prompt))
+    """Generate a file map, retrying once when the model violates the file contract."""
+    first_error = None
+    for attempt in range(2):
+        retry_prompt = prompt
+        if attempt:
+            retry_prompt = (
+                prompt
+                + "\\n\\nIMPORTANT OUTPUT REPAIR: Regenerate the complete project from scratch. "
+                "Your previous response did not satisfy the required project-file contract. "
+                "Return ONLY one valid JSON object exactly shaped as "
+                '{"files":{"relative/path.ext":"complete file contents"}}. '
+                "Do not use Markdown fences, comments, explanations, or trailing text. "
+                "Include a recognised entry file and every required source file."
+            )
+        try:
+            return validate_project_files(_request_project_json(retry_prompt))
+        except HTTPException as exc:
+            if exc.status_code != 502:
+                raise
+            first_error = exc
+    raise HTTPException(
+        status_code=502,
+        detail="The AI repeatedly returned an invalid project structure. Try a shorter, more specific prompt.",
+    ) from first_error
