@@ -170,6 +170,9 @@ export default function AIWorkspace() {
   const [visualInspecting, setVisualInspecting] = useState(false);
   const [visualReport, setVisualReport] = useState(null);
   const [visualRepairing, setVisualRepairing] = useState(false);
+  const [sandboxEnabled, setSandboxEnabled] = useState(false);
+  const [sandboxRunning, setSandboxRunning] = useState(false);
+  const [sandboxResult, setSandboxResult] = useState(null);
 
   const previewDocument = useMemo(() => makeStaticPreview(files), [files]);
   const previewBlocker = useMemo(() => getStaticPreviewBlocker(files), [files]);
@@ -181,6 +184,10 @@ export default function AIWorkspace() {
       setProjects(projectResponse.data);
       setRemaining(usageResponse.data.remaining);
       setRevisionsRemaining(usageResponse.data.revisions_remaining);
+      try {
+        const sandboxResponse = await api.get("/ai/agent/sandbox-status");
+        setSandboxEnabled(Boolean(sandboxResponse.data.enabled));
+      } catch { setSandboxEnabled(false); }
     } catch { /* Keep the workspace usable if history is unavailable. */ }
   };
 
@@ -353,6 +360,22 @@ export default function AIWorkspace() {
     setActiveFile(Object.keys(remainingFiles).sort()[0] || "");
   };
 
+
+  const runSandboxChecks = async () => {
+    if (!project?.id || project.project_type !== "multi_file") return;
+    setSandboxRunning(true);
+    setSandboxResult(null);
+    try {
+      const { data } = await api.post(`/ai/projects/${project.id}/sandbox-check`);
+      let parsedOutput = null;
+      try { parsedOutput = JSON.parse(data.result?.output || ""); } catch { /* Keep raw output for diagnostics. */ }
+      setSandboxResult({ ...data.result, parsedOutput });
+      if (data.result?.status === "passed") toast.success("Isolated source checks passed.");
+      else toast.error("Isolated source checks found a problem.");
+    } catch (error) {
+      toast.error(formatApiErrorDetail(error.response?.data?.detail) || "Isolated checks could not run.");
+    } finally { setSandboxRunning(false); }
+  };
 
   const repairProject = async () => {
     if (!project?.id || project.project_type !== "multi_file" || errorMessage.trim().length < 5 || repairInstruction.trim().length < 10) {
@@ -629,6 +652,35 @@ export default function AIWorkspace() {
                   <span className={`text-xs font-semibold px-2 py-1 rounded ${projectDiagnostics.errorCount ? "bg-red-50 text-red-700" : projectDiagnostics.warningCount ? "bg-amber-50 text-amber-800" : "bg-green-50 text-green-700"}`}>
                     {projectDiagnostics.errorCount ? "Needs fixes" : projectDiagnostics.warningCount ? "Review warnings" : "Basic checks passed"}
                   </span>
+                </div>
+                <div className="rounded border border-[#E5E7EB] bg-[#F8F9FA] p-3 space-y-2" data-testid="ai-sandbox-checks">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-xs font-semibold">Isolated source checks</h3>
+                      <p className="text-[11px] text-gray-500 mt-1">Runs syntax and configuration checks in a disposable, network-denied environment. It does not run your app or create a live preview.</p>
+                    </div>
+                    {sandboxEnabled && (
+                      <button type="button" onClick={runSandboxChecks} disabled={sandboxRunning || saving} className="shrink-0 min-h-9 px-3 py-2 rounded-sm bg-[#00509E] text-white text-xs font-semibold disabled:opacity-50" data-testid="ai-run-sandbox-checks">
+                        {sandboxRunning ? "Checking…" : "Run checks"}
+                      </button>
+                    )}
+                  </div>
+                  {!sandboxEnabled && <p className="text-[11px] text-gray-500">Not enabled on this server. The account owner must review sandbox access and usage charges before enabling it.</p>}
+                  {sandboxResult && (
+                    <div className="space-y-2" aria-live="polite">
+                      <p className={`text-xs font-semibold ${sandboxResult.status === "passed" ? "text-green-700" : "text-red-700"}`}>
+                        {sandboxResult.status === "passed" ? "Checks passed" : "Checks failed"} · network access denied
+                      </p>
+                      {sandboxResult.parsedOutput?.errors?.map((item, index) => (
+                        <p key={index} className="text-xs text-red-700">{item.file}: {item.error}</p>
+                      ))}
+                      {sandboxResult.parsedOutput?.warnings?.map((item, index) => (
+                        <p key={index} className="text-xs text-amber-700">{item}</p>
+                      ))}
+                      {sandboxResult.output && <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded bg-white border border-[#E5E7EB] p-2 text-[10px] text-gray-700">{sandboxResult.output}</pre>}
+                      {sandboxResult.cleanup_confirmed === false && <p className="text-xs text-amber-700">Sandbox cleanup could not be confirmed. The account owner should review the sandbox resource.</p>}
+                    </div>
+                  )}
                 </div>
                 <div className="space-y-2">
                   {projectDiagnostics.findings.map((finding, index) => (
