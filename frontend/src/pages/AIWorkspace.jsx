@@ -271,6 +271,7 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
       await loadProjects();
       toast.success("Your implementation plan is ready.");
     } catch (error) {
+      await loadProjects();
       toast.error(formatApiErrorDetail(error.response?.data?.detail) || "Could not create a project plan.");
     } finally { setPlanning(false); }
   };
@@ -300,6 +301,7 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
     try {
       if (mode === "multi_file") {
         const { data: queued } = await api.post("/ai/agent/generate", { prompt: requestText, title: title.trim() || undefined });
+        if (queued.credit_balance != null) setCreditBalance(queued.credit_balance);
         updateAgentStep("Generating project files", "running", "Generation is running in the background. You can wait here while the job continues.");
         let result = null;
         const deadline = Date.now() + 15 * 60 * 1000;
@@ -338,6 +340,7 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
         toast.success("Your multi-file project workflow has finished.");
       } else {
         const { data } = await api.post("/ai/generate", { prompt: requestText, title: title.trim() || undefined });
+        if (data.credit_balance != null) setCreditBalance(data.credit_balance);
         setProject({ ...data.project, project_type: "html" });
         setEditedHtml(data.project.html || "");
         updateAgentStep("Generating project files", "complete", "The website HTML was generated.");
@@ -350,6 +353,7 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
       }
       await loadProjects();
     } catch (error) {
+      await loadProjects();
       const message = formatApiErrorDetail(error.response?.data?.detail) || error.message || "Generation failed.";
       updateAgentStep("Generating project files", "failed", message);
       setAgentConversation((current) => [...current, { role: "assistant", content: `I couldn't finish this request: ${message}` }]);
