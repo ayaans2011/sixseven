@@ -96,7 +96,8 @@ def _extract_html(content: str) -> str:
     return value
 
 
-def _generate_html(prompt: str, existing_html: Optional[str] = None) -> str:
+def _generate_html(prompt: str, existing_html: Optional[str] = None, max_output_tokens: int = 3072) -> str:
+    output_budget = max(2048, min(int(max_output_tokens), 8192))
     provider = os.environ.get("AI_PROVIDER", "gemini").strip().lower()
     model = os.environ.get("AI_MODEL", "").strip()
     if provider == "aicredits":
@@ -140,7 +141,7 @@ def _generate_html(prompt: str, existing_html: Optional[str] = None) -> str:
             request_body = {
                 "systemInstruction": {"parts": [{"text": system_prompt}]},
                 "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-                "generationConfig": {"temperature": 0.2, "maxOutputTokens": 3072},
+                "generationConfig": {"temperature": 0.2, "maxOutputTokens": output_budget},
             }
             # Gemini can return 503 during temporary serving-capacity spikes.
             # Retry only 503 responses, with short bounded backoff (3 attempts total).
@@ -182,7 +183,7 @@ def _generate_html(prompt: str, existing_html: Optional[str] = None) -> str:
                         {"role": "user", "content": user_prompt},
                     ],
                     "temperature": 0.2,
-                    "max_completion_tokens": min(get_max_output_tokens(), 3072),
+                    "max_completion_tokens": min(get_max_output_tokens(), output_budget),
                 },
                 timeout=(10, 90),
             )
@@ -200,7 +201,7 @@ def _generate_html(prompt: str, existing_html: Optional[str] = None) -> str:
                         {"role": "user", "content": user_prompt},
                     ],
                     "temperature": 0.2,
-                    "max_completion_tokens": 3072,
+                    "max_completion_tokens": output_budget,
                 }
                 response = requests.post(
                     "https://api.groq.com/openai/v1/chat/completions",
@@ -276,7 +277,7 @@ async def generate_website(data: GenerateWebsiteIn, user: dict = Depends(get_cur
     db = get_db()
     operation_id = await _reserve_ai_credits(user, HTML_GENERATION_COST, "HTML website generation")
     try:
-        html = await asyncio.to_thread(_generate_html, data.prompt.strip())
+        html = await asyncio.to_thread(_generate_html, data.prompt.strip(), None, 8192 if _is_admin_user(user) else 3072)
         title = (data.title or data.prompt.strip().splitlines()[0][:80]).strip() or "Untitled website"
         project = {
             "user_id": user["id"], "title": title, "prompt": data.prompt.strip(),
@@ -371,7 +372,7 @@ async def revise_project(project_id: str, data: ReviseWebsiteIn, user: dict = De
 
     operation_id = await _reserve_ai_credits(user, HTML_REVISION_COST, "HTML website revision")
     try:
-        html = await asyncio.to_thread(_generate_html, data.instruction.strip(), existing_html)
+        html = await asyncio.to_thread(_generate_html, data.instruction.strip(), existing_html, 8192 if _is_admin_user(user) else 3072)
         html = _extract_html(html)
         updated_at = datetime.now(timezone.utc).isoformat()
         await db.ai_projects.update_one({"_id": oid, "user_id": user["id"]},
