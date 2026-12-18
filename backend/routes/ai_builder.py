@@ -505,11 +505,11 @@ async def inspect_agent_project_screenshot(project_id: str, data: VisualInspectI
     )
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
-    operation_id = await _reserve_ai_credits(user, VISUAL_INSPECTION_COST, "Visual website inspection")
     try:
         image_bytes = base64.b64decode(data.screenshot_base64, validate=True)
     except (ValueError, TypeError):
         raise HTTPException(status_code=422, detail="The screenshot data is not valid base64.")
+    operation_id = await _reserve_ai_credits(user, VISUAL_INSPECTION_COST, "Visual website inspection")
     try:
         report = await asyncio.to_thread(
             analyze_screenshot, image_bytes, data.mime_type, project.get("prompt", ""), data.viewport
