@@ -253,12 +253,34 @@ export default function AIWorkspace() {
     ]);
     try {
       if (mode === "multi_file") {
-        const { data } = await api.post("/ai/agent/generate", { prompt: requestText, title: title.trim() || undefined });
+        const { data: queued } = await api.post("/ai/agent/generate", { prompt: requestText, title: title.trim() || undefined });
+        setRemaining(queued.remaining_today);
+        updateAgentStep("Generating project files", "running", "Generation is running in the background. You can wait here while the job continues.");
+        let result = null;
+        const deadline = Date.now() + 15 * 60 * 1000;
+        while (Date.now() < deadline) {
+          await new Promise((resolve) => window.setTimeout(resolve, 2500));
+          const { data: status } = await api.get(`/ai/agent/generate/${queued.job_id}`);
+          if (status.status === "failed") {
+            throw new Error(status.message || "The AI could not complete this project.");
+          }
+          if (status.status === "completed" && status.project) {
+            result = status;
+            break;
+          }
+          if (status.stage === "saving") {
+            updateAgentStep("Generating project files", "complete", "The AI returned the project files.");
+            updateAgentStep("Saving the project", "running", status.message || "Saving your project.");
+          } else {
+            updateAgentStep("Generating project files", "running", status.message || "The AI provider is creating the project.");
+          }
+        }
+        if (!result) throw new Error("This generation is taking longer than expected. Your job may still be running; please reopen the workspace and check again shortly.");
+        const data = { project: result.project };
         const generatedProject = { ...data.project, project_type: "multi_file" };
         setProject(generatedProject);
         setFiles(data.project.files || {});
         setActiveFile(Object.keys(data.project.files || {})[0] || "");
-        setRemaining(data.remaining_today);
         updateAgentStep("Generating project files", "complete", `${Object.keys(data.project.files || {}).length} project files were generated.`);
         updateAgentStep("Saving the project", "complete", "The project has been saved to your account.");
         updateAgentStep("Running isolated checks", "skipped", "The global sandbox checker is not triggered automatically. Use Run live preview for a per-user production build check.");
