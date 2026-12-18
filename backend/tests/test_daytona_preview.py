@@ -289,3 +289,52 @@ def test_api_proxy_gateway_script_is_valid_and_restricts_targets():
     assert 'HTTPConnection("127.0.0.1", port' in daytona_preview.API_PROXY_GATEWAY_SCRIPT
     assert "urlsplit(self.path)" in daytona_preview.API_PROXY_GATEWAY_SCRIPT
     assert "MAX_REQUEST_BYTES" in daytona_preview.API_PROXY_GATEWAY_SCRIPT
+
+
+def test_daytona_preview_detects_nested_frontend_and_keeps_backend_at_project_root(monkeypatch):
+    monkeypatch.setenv("DAYTONA_API_KEY", "test-key")
+    sandbox = FakeSandbox()
+    install_fake_sdk(monkeypatch, sandbox)
+
+    result = daytona_preview.create_daytona_preview(
+        {
+            "README.md": "# Tuition Centre Management System",
+            "backend/main.py": "from fastapi import FastAPI\\napp = FastAPI()",
+            "backend/requirements.txt": "fastapi\\nuvicorn",
+            "frontend/package.json": '{"scripts":{"dev":"vite","build":"vite build"},"dependencies":{"vite":"latest"}}',
+            "frontend/src/main.jsx": "import React from 'react';",
+            "frontend/index.html": "<div id='root'></div>",
+        },
+        "project-nested-frontend",
+    )
+
+    commands = sandbox.commands
+    frontend_cwds = [
+        kwargs.get("cwd") for command, kwargs in commands
+        if command in {"node --version && npm --version", "npm install --ignore-scripts --no-audit --no-fund --no-progress", "npm run build"}
+        or "npm run dev" in command
+    ]
+    assert frontend_cwds
+    assert set(frontend_cwds) == {"/workspace/zeroaxis/frontend"}
+    assert any("uvicorn backend.main:app" in command for command, _ in commands)
+    assert any("pip install" in command and kwargs.get("cwd") == "/workspace/zeroaxis" for command, kwargs in commands)
+    assert result["build_status"] == "passed"
+
+
+def test_frontend_root_prefers_frontend_package_over_backend_requirements():
+    root, package_path = daytona_preview._detect_frontend_root({
+        "backend/requirements.txt": "fastapi",
+        "frontend/package.json": '{"scripts":{"dev":"vite"}}',
+        "frontend/src/main.jsx": "export default null",
+    })
+    assert root == "frontend"
+    assert package_path == "frontend/package.json"
+
+
+def test_frontend_root_accepts_nested_static_index():
+    root, package_path = daytona_preview._detect_frontend_root({
+        "frontend/index.html": "<h1>Hi</h1>",
+        "backend/main.py": "app = None",
+    })
+    assert root == "frontend"
+    assert package_path is None
