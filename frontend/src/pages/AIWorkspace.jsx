@@ -4,6 +4,28 @@ import { ArrowLeft, ArrowUpRight, Code2, Download, FolderOpen, Loader2, Monitor,
 import { toast } from "sonner";
 import api, { formatApiErrorDetail } from "@/lib/api";
 
+export function createVisualRepairRequest(report) {
+  if (!report || !Array.isArray(report.findings)) return null;
+  const actionable = report.findings
+    .filter((finding) => finding && finding.severity !== "good"
+      && typeof finding.title === "string"
+      && typeof finding.detail === "string"
+      && typeof finding.recommendation === "string")
+    .slice(0, 8);
+  if (!actionable.length) return null;
+  const error_message = [
+    `Visual quality estimate: ${Number.isFinite(report.score) ? report.score : "not scored"}/100`,
+    typeof report.summary === "string" ? report.summary : "",
+    ...actionable.map((finding, index) =>
+      `${index + 1}. [${finding.severity}] ${finding.title}: ${finding.detail} Recommendation: ${finding.recommendation}`
+    ),
+  ].filter(Boolean).join("\n").slice(0, 7800);
+  return {
+    instruction: "Improve the visual design based on the supplied screenshot-inspection findings. Preserve the existing page structure, content, features, responsive behavior, and working interactions. Make focused changes to spacing, alignment, hierarchy, typography, contrast, and component styling only where the findings support them. Do not invent new business facts or remove existing features.",
+    error_message,
+  };
+}
+
 export function makeStaticPreview(files) {
   const entries = Object.entries(files || {});
   const entry = entries.find(([name]) => name === "index.html") || entries.find(([name]) => name.endsWith("/index.html"));
@@ -76,6 +98,7 @@ export default function AIWorkspace() {
   const [newFilePath, setNewFilePath] = useState("");
   const [visualInspecting, setVisualInspecting] = useState(false);
   const [visualReport, setVisualReport] = useState(null);
+  const [visualRepairing, setVisualRepairing] = useState(false);
 
   const previewDocument = useMemo(() => makeStaticPreview(files), [files]);
 
@@ -316,6 +339,27 @@ export default function AIWorkspace() {
     reader.readAsDataURL(file);
   };
 
+  const repairFromVisualReport = async () => {
+    if (!project?.id || project.project_type !== "multi_file" || !visualReport) return;
+    const request = createVisualRepairRequest(visualReport);
+    if (!request) {
+      toast.error("The inspection found no visual issues that need a repair proposal.");
+      return;
+    }
+    setVisualRepairing(true);
+    try {
+      const { data } = await api.post(`/ai/projects/${project.id}/repair`, request);
+      setFiles(data.files || {});
+      setActiveFile(Object.keys(data.files || {}).sort()[0] || "");
+      setShowCode(true);
+      toast.success("Visual repair proposal generated. Review the files and save when ready.");
+    } catch (error) {
+      toast.error(formatApiErrorDetail(error.response?.data?.detail) || "Could not generate visual fixes.");
+    } finally {
+      setVisualRepairing(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#F8F9FA] text-[#0A1128]">
       <header className="h-16 bg-white border-b border-[#E5E7EB]">
@@ -410,6 +454,15 @@ export default function AIWorkspace() {
                       </div>
                     ))}
                     <p className="text-[11px] text-gray-500">{visualReport.limitations}</p>
+                    <button
+                      type="button"
+                      onClick={repairFromVisualReport}
+                      disabled={visualRepairing || !visualReport.findings?.some((finding) => finding.severity !== "good")}
+                      className="w-full min-h-10 flex items-center justify-center gap-2 bg-[#00509E] text-white text-sm font-semibold rounded-sm px-4 py-2 disabled:opacity-50"
+                      data-testid="ai-visual-repair-button"
+                    >
+                      {visualRepairing ? <><Loader2 size={15} className="animate-spin" /> Preparing visual fixes…</> : <><Sparkles size={15} /> Generate fixes from this report</>}
+                    </button>
                   </div>
                 )}
               </section>
