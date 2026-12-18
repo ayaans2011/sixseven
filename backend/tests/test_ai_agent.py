@@ -193,6 +193,7 @@ def test_aicredits_uses_groq_fallback_on_rate_limit(monkeypatch):
     monkeypatch.setenv("AICREDITS_API_KEY", "test-aicredits-key")
     monkeypatch.setenv("AICREDITS_MODEL", "openai/gpt-oss-120b")
     monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
+    monkeypatch.setenv("AI_ALLOW_GROQ_FALLBACK", "true")
     monkeypatch.setattr(ai_agent.requests, "post", fake_post)
 
     result = ai_agent._request_project_json("Create a small website")
