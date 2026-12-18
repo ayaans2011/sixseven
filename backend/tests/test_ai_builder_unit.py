@@ -134,7 +134,7 @@ def test_generate_html_supports_groq_provider(monkeypatch):
     args, kwargs = request.call_args
     assert args[0] == "https://api.groq.com/openai/v1/chat/completions"
     assert kwargs["headers"]["Authorization"] == "Bearer test-groq-key"
-    assert kwargs["json"]["model"] == "llama-3.3-70b-versatile"
+    assert kwargs["json"]["model"] == "openai/gpt-oss-120b"
     assert kwargs["json"]["max_completion_tokens"] == 4096
 
 
