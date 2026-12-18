@@ -33,6 +33,7 @@ MAX_REVISIONS_PER_DAY = 5
 MAX_HTML_CHARS = 400_000
 MAX_REVISION_INPUT_CHARS = 60_000
 MAX_SANDBOX_RUNS_PER_DAY = 1
+MAX_VISUAL_INSPECTION_BATCHES_PER_DAY = 3
 
 
 class GenerateWebsiteIn(BaseModel):
@@ -507,6 +508,14 @@ async def inspect_agent_project_screenshot(project_id: str, data: VisualInspectI
     )
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    now = datetime.now(timezone.utc)
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+    inspections_today = await db.ai_visual_inspection_runs.count_documents({
+        "user_id": user["id"],
+        "created_at": {"$gte": day_start},
+    })
+    if inspections_today >= MAX_VISUAL_INSPECTION_BATCHES_PER_DAY:
+        raise HTTPException(status_code=429, detail="Daily visual inspection limit reached (3 batches). Try again tomorrow.")
     try:
         image_bytes = base64.b64decode(data.screenshot_base64, validate=True)
     except (ValueError, TypeError):
@@ -514,6 +523,12 @@ async def inspect_agent_project_screenshot(project_id: str, data: VisualInspectI
     report = await asyncio.to_thread(
         analyze_screenshot, image_bytes, data.mime_type, project.get("prompt", ""), data.viewport
     )
+    await db.ai_visual_inspection_runs.insert_one({
+        "user_id": user["id"],
+        "project_id": str(oid),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "viewport_count": 1,
+    })
     await audit_log("ai_agent_visual_inspection", user["id"], user.get("email"), "ai_project", project_id)
     return {"project_id": project_id, "viewport": data.viewport, "report": report}
 
@@ -541,7 +556,7 @@ async def inspect_agent_project_screenshots(project_id: str, data: VisualInspect
         "user_id": user["id"],
         "created_at": {"$gte": day_start},
     })
-    if inspections_today >= 3:
+    if inspections_today >= MAX_VISUAL_INSPECTION_BATCHES_PER_DAY:
         raise HTTPException(status_code=429, detail="Daily visual inspection limit reached (3 batches). Try again tomorrow.")
 
     reports = []
