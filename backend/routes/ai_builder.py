@@ -504,21 +504,18 @@ async def inspect_agent_project_screenshot(project_id: str, data: VisualInspectI
     )
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
-    now = datetime.now(timezone.utc)
-    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
-    inspections_today = 0 if _is_admin_user(user) else await db.ai_visual_inspection_runs.count_documents({
-        "user_id": user["id"],
-        "created_at": {"$gte": day_start},
-    })
-    if not _is_admin_user(user) and inspections_today >= MAX_VISUAL_INSPECTION_BATCHES_PER_DAY:
-        raise HTTPException(status_code=429, detail="Daily visual inspection limit reached (3 batches). Try again tomorrow.")
+    operation_id = await _reserve_ai_credits(user, VISUAL_INSPECTION_COST, "Visual website inspection")
     try:
         image_bytes = base64.b64decode(data.screenshot_base64, validate=True)
     except (ValueError, TypeError):
         raise HTTPException(status_code=422, detail="The screenshot data is not valid base64.")
-    report = await asyncio.to_thread(
-        analyze_screenshot, image_bytes, data.mime_type, project.get("prompt", ""), data.viewport
-    )
+    try:
+        report = await asyncio.to_thread(
+            analyze_screenshot, image_bytes, data.mime_type, project.get("prompt", ""), data.viewport
+        )
+    except Exception:
+        await _refund_ai_credits(user, VISUAL_INSPECTION_COST, operation_id, "Visual inspection failed")
+        raise
     await db.ai_visual_inspection_runs.insert_one({
         "user_id": user["id"],
         "project_id": str(oid),
@@ -546,26 +543,24 @@ async def inspect_agent_project_screenshots(project_id: str, data: VisualInspect
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    now = datetime.now(timezone.utc)
-    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
-    inspections_today = 0 if _is_admin_user(user) else await db.ai_visual_inspection_runs.count_documents({
-        "user_id": user["id"],
-        "created_at": {"$gte": day_start},
-    })
-    if not _is_admin_user(user) and inspections_today >= MAX_VISUAL_INSPECTION_BATCHES_PER_DAY:
-        raise HTTPException(status_code=429, detail="Daily visual inspection limit reached (3 batches). Try again tomorrow.")
+    batch_cost = VISUAL_INSPECTION_COST * len(data.screenshots)
+    operation_id = await _reserve_ai_credits(user, batch_cost, "Batch visual website inspection")
 
     reports = []
-    for screenshot in data.screenshots:
-        try:
-            image_bytes = base64.b64decode(screenshot.screenshot_base64, validate=True)
-        except (ValueError, TypeError):
-            raise HTTPException(status_code=422, detail="One screenshot contains invalid base64 data.")
-        report = await asyncio.to_thread(
-            analyze_screenshot, image_bytes, screenshot.mime_type,
-            project.get("prompt", ""), screenshot.viewport,
-        )
-        reports.append({"viewport": screenshot.viewport, "report": report})
+    try:
+        for screenshot in data.screenshots:
+            try:
+                image_bytes = base64.b64decode(screenshot.screenshot_base64, validate=True)
+            except (ValueError, TypeError):
+                raise HTTPException(status_code=422, detail="One screenshot contains invalid base64 data.")
+            report = await asyncio.to_thread(
+                analyze_screenshot, image_bytes, screenshot.mime_type,
+                project.get("prompt", ""), screenshot.viewport,
+            )
+            reports.append({"viewport": screenshot.viewport, "report": report})
+    except Exception:
+        await _refund_ai_credits(user, batch_cost, operation_id, "Batch visual inspection failed")
+        raise
 
     await db.ai_visual_inspection_runs.insert_one({
         "user_id": user["id"],
@@ -642,15 +637,7 @@ async def revise_agent_project_files(project_id: str, data: AgentReviseFilesIn, 
     if not existing_files:
         raise HTTPException(status_code=422, detail="This project has no source files to revise.")
 
-    now = datetime.now(timezone.utc)
-    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
-    revisions_today = 0 if _is_admin_user(user) else await db.ai_revisions.count_documents({
-        "user_id": user["id"],
-        "created_at": {"$gte": day_start},
-        "kind": "agent_revision",
-    })
-    if not _is_admin_user(user) and revisions_today >= MAX_REVISIONS_PER_DAY:
-        raise HTTPException(status_code=429, detail=f"Daily AI project revision limit reached ({MAX_REVISIONS_PER_DAY}). Try again tomorrow.")
+    operation_id = await _reserve_ai_credits(user, MULTIFILE_REVISION_COST, "Multi-file project revision")
 
     revision_prompt = (
         "Modify the existing multi-file project according to the user's follow-up request. "
@@ -661,7 +648,11 @@ async def revise_agent_project_files(project_id: str, data: AgentReviseFilesIn, 
         "\\nFollow-up request: " + data.instruction.strip() +
         "\nCurrent project files JSON: " + json.dumps({"files": existing_files}, ensure_ascii=False)[:MAX_PROJECT_CHARS]
     )
-    revised_files = await asyncio.to_thread(generate_project_files, revision_prompt)
+    try:
+        revised_files = await asyncio.to_thread(generate_project_files, revision_prompt)
+    except Exception:
+        await _refund_ai_credits(user, MULTIFILE_REVISION_COST, operation_id, "Multi-file revision failed")
+        raise
     # The API returns a validated proposal; the client explicitly saves it after receiving the complete file map.
     created_at = datetime.now(timezone.utc).isoformat()
     await db.ai_revisions.insert_one({
@@ -676,7 +667,7 @@ async def revise_agent_project_files(project_id: str, data: AgentReviseFilesIn, 
         "id": project_id,
         "files": revised_files,
         "file_count": len(revised_files),
-        "remaining_today": max(0, MAX_REVISIONS_PER_DAY - revisions_today - 1),
+        "remaining_today": None,
         "status": "proposal_ready",
     }
 
@@ -701,15 +692,7 @@ async def repair_agent_project(project_id: str, data: AgentRepairIn, user: dict 
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     existing_files = project.get("files") or {}
-    now = datetime.now(timezone.utc)
-    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
-    repairs_today = 0 if _is_admin_user(user) else await db.ai_revisions.count_documents({
-        "user_id": user["id"],
-        "created_at": {"$gte": day_start},
-        "kind": "agent_repair",
-    })
-    if not _is_admin_user(user) and repairs_today >= MAX_REVISIONS_PER_DAY:
-        raise HTTPException(status_code=429, detail=f"Daily AI repair limit reached ({MAX_REVISIONS_PER_DAY}). Try again tomorrow.")
+    operation_id = await _reserve_ai_credits(user, MULTIFILE_REVISION_COST, "AI project repair")
     repair_prompt = (
         "Repair this existing project while preserving its architecture and unrelated features. "
         "Return the complete corrected file map, including unchanged files needed by the project. "
@@ -718,7 +701,11 @@ async def repair_agent_project(project_id: str, data: AgentRepairIn, user: dict 
         "\nBuild or runtime error: " + data.error_message.strip() +
         "\nCurrent project files JSON: " + json.dumps({"files": existing_files}, ensure_ascii=False)[:MAX_PROJECT_CHARS]
     )
-    repaired_files = await asyncio.to_thread(generate_project_files, repair_prompt)
+    try:
+        repaired_files = await asyncio.to_thread(generate_project_files, repair_prompt)
+    except Exception:
+        await _refund_ai_credits(user, MULTIFILE_REVISION_COST, operation_id, "AI project repair failed")
+        raise
     # Return a proposal only. The user reviews it in the editor and explicitly saves
     # through PUT /projects/{project_id}/files after approving the changes.
     await db.ai_revisions.insert_one({
@@ -730,7 +717,7 @@ async def repair_agent_project(project_id: str, data: AgentRepairIn, user: dict 
     })
     await audit_log("ai_agent_repair_proposed", user["id"], user.get("email"), "ai_project", project_id)
     return {"id": project_id, "files": repaired_files, "file_count": len(repaired_files),
-            "remaining_today": max(0, MAX_REVISIONS_PER_DAY - repairs_today - 1)}
+            "remaining_today": None}
 
 
 @router.get("/projects/{project_id}/download")
@@ -771,9 +758,15 @@ async def plan_agent_project(data: AgentPlanIn, user: dict = Depends(get_current
     prompt = data.prompt.strip()
     if len(prompt) < 30:
         raise HTTPException(status_code=422, detail="Describe the application in at least 30 non-space characters.")
-    plan = await asyncio.to_thread(create_agent_plan, prompt)
-    await audit_log("ai_agent_project_planned", user["id"], user.get("email"), "ai_project", "planning_only")
-    return {"plan": plan, "execution_status": "not_started"}
+    operation_id = await _reserve_ai_credits(user, AI_PLAN_COST, "AI project planning")
+    try:
+        plan = await asyncio.to_thread(create_agent_plan, prompt)
+        await audit_log("ai_agent_project_planned", user["id"], user.get("email"), "ai_project", "planning_only")
+        balance = None if _is_admin_user(user) else round((await get_balance_milli(user["id"])) / 1000, 3)
+        return {"plan": plan, "execution_status": "not_started", "credit_balance": balance}
+    except Exception:
+        await _refund_ai_credits(user, AI_PLAN_COST, operation_id, "AI planning failed")
+        raise
 
 
 @router.post("/projects/{project_id}/sandbox-check")
