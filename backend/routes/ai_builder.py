@@ -563,7 +563,7 @@ async def revise_agent_project_files(project_id: str, data: AgentReviseFilesIn, 
         "Do not replace the project with a new starter template. Make only the requested changes and any necessary supporting changes. "
         "Original project request: " + str(project.get("prompt", ""))[:3000] +
         "\\nFollow-up request: " + data.instruction.strip() +
-        "\\nCurrent project files JSON: " + json.dumps({"files": existing_files}, ensure_ascii=False)[:MAX_PROJECT_CHARS]
+        "\nCurrent project files JSON: " + json.dumps({"files": existing_files}, ensure_ascii=False)[:MAX_PROJECT_CHARS]
     )
     revised_files = await asyncio.to_thread(generate_project_files, revision_prompt)
     # The API returns a validated proposal; the client explicitly saves it after receiving the complete file map.
