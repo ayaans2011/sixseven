@@ -121,7 +121,7 @@ def _request_project_json(prompt: str) -> str:
                 json={"model": model, "messages": [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": prompt},
-                ], "temperature": 0.1, "max_completion_tokens": 16000,
+                ], "temperature": 0.1, "max_completion_tokens": 3500,
                     "response_format": {"type": "json_object"}},
                 timeout=(10, 120),
             )
