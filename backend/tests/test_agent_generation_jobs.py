@@ -1,0 +1,94 @@
+import asyncio
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+from bson import ObjectId
+import pytest
+
+from routes import ai_builder
+
+
+class FakeCollection:
+    def __init__(self, count=0, document=None):
+        self.count = count
+        self.document = document
+        self.inserted = []
+
+    async def count_documents(self, *_args, **_kwargs):
+        return self.count
+
+    async def insert_one(self, document):
+        self.inserted.append(document)
+        return SimpleNamespace(inserted_id=ObjectId())
+
+    async def find_one(self, *_args, **_kwargs):
+        return self.document
+
+
+class FakeDatabase:
+    def __init__(self, job=None, project=None, project_count=0, job_count=0):
+        self.ai_projects = FakeCollection(count=project_count, document=project)
+        self.ai_generation_jobs = FakeCollection(count=job_count, document=job)
+
+
+def test_agent_generation_returns_queued_job_without_calling_provider(monkeypatch):
+    db = FakeDatabase()
+    monkeypatch.setattr(ai_builder, "get_db", lambda: db)
+    result = asyncio.run(
+        ai_builder.generate_agent_project(
+            ai_builder.AgentGenerateIn(prompt="Create a responsive student management portal with login and dashboard."),
+            {"id": "user-1", "email": "user@example.test"},
+        )
+    )
+    assert result["status"] == "queued"
+    assert result["job_id"]
+    assert db.ai_generation_jobs.inserted[0]["status"] == "queued"
+    assert db.ai_generation_jobs.inserted[0]["user_id"] == "user-1"
+
+
+def test_agent_generation_job_is_owner_scoped(monkeypatch):
+    job_id = ObjectId()
+    job = {
+        "_id": job_id,
+        "user_id": "user-1",
+        "status": "running",
+        "stage": "generating",
+        "message": "Generating files",
+    }
+    db = FakeDatabase(job=job)
+    monkeypatch.setattr(ai_builder, "get_db", lambda: db)
+    result = asyncio.run(ai_builder.get_agent_generation_job(str(job_id), {"id": "user-1"}))
+    assert result["status"] == "running"
+    assert result["stage"] == "generating"
+
+    with pytest.raises(ai_builder.HTTPException) as exc:
+        asyncio.run(ai_builder.get_agent_generation_job(str(job_id), {"id": "another-user"}))
+    assert exc.value.status_code == 404
+
+
+def test_agent_generation_job_returns_saved_project_when_completed(monkeypatch):
+    job_id = ObjectId()
+    project_id = ObjectId()
+    job = {
+        "_id": job_id,
+        "user_id": "user-1",
+        "status": "completed",
+        "stage": "completed",
+        "message": "Ready",
+        "project_id": project_id,
+    }
+    project = {
+        "_id": project_id,
+        "user_id": "user-1",
+        "title": "Student Portal",
+        "prompt": "Create a student portal",
+        "files": {"index.html": "<html></html>"},
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "project_type": "multi_file",
+    }
+    db = FakeDatabase(job=job, project=project)
+    monkeypatch.setattr(ai_builder, "get_db", lambda: db)
+    result = asyncio.run(ai_builder.get_agent_generation_job(str(job_id), {"id": "user-1"}))
+    assert result["status"] == "completed"
+    assert result["project"]["title"] == "Student Portal"
+    assert result["project"]["file_count"] == 1
