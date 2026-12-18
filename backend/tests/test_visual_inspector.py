@@ -100,3 +100,27 @@ def test_combine_viewport_reports_rejects_more_than_three_viewports():
     item = {"viewport": "desktop", "report": {"score": 80, "summary": "ok", "findings": []}}
     with pytest.raises(ValueError):
         combine_viewport_reports([item, item, item, item])
+
+
+from pydantic import ValidationError
+from routes.ai_builder import VisualInspectBatchIn, VisualInspectIn
+
+
+def test_visual_inspect_batch_accepts_one_to_three_images():
+    item = VisualInspectIn(
+        screenshot_base64="c2NyZWVuc2hvdA==",
+        mime_type="image/png",
+        viewport="desktop",
+    )
+    assert len(VisualInspectBatchIn(screenshots=[item]).screenshots) == 1
+    assert len(VisualInspectBatchIn(screenshots=[item, item, item]).screenshots) == 3
+
+
+def test_visual_inspect_batch_rejects_more_than_three_images():
+    item = VisualInspectIn(
+        screenshot_base64="c2NyZWVuc2hvdA==",
+        mime_type="image/png",
+        viewport="desktop",
+    )
+    with pytest.raises(ValidationError):
+        VisualInspectBatchIn(screenshots=[item, item, item, item])
