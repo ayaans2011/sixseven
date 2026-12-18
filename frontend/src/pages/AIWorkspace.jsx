@@ -82,25 +82,24 @@ export default function AIWorkspace() {
     } finally { setLoading(false); }
   };
 
-  const openProject = async (id) => {
+  const openProject = async (id, projectType = "html") => {
     setOpening(true);
     try {
-      try {
+      if (projectType === "multi_file") {
         const { data } = await api.get(`/ai/projects/${id}/files`);
         setProject({ ...data, project_type: "multi_file", prompt: "" });
         setFiles(data.files || {});
         setActiveFile(Object.keys(data.files || {})[0] || "");
         setEditedHtml("");
-        setShowCode(false);
-      } catch {
+      } else {
         const { data } = await api.get(`/ai/projects/${id}`);
         setProject({ ...data, project_type: "html" });
         setEditedHtml(data.html || "");
         setFiles({});
         setPrompt(data.prompt || "");
         setTitle(data.title || "");
-        setShowCode(false);
       }
+      setShowCode(false);
     } catch (error) {
       toast.error(formatApiErrorDetail(error.response?.data?.detail) || "Could not open project.");
     } finally { setOpening(false); }
@@ -264,7 +263,7 @@ export default function AIWorkspace() {
               <div className="flex items-center justify-between mb-3"><h2 className="font-semibold text-sm flex items-center gap-2"><FolderOpen size={16} /> Recent projects</h2><button onClick={loadProjects} data-testid="ai-refresh-projects" className="text-xs text-[#00509E] hover:underline">Refresh</button></div>
               {projects.length === 0 ? <p className="text-sm text-gray-500">Your projects will appear here.</p> : (
                 <div className="space-y-1 max-h-72 overflow-y-auto">
-                  {projects.map((item) => <button key={item.id} onClick={() => openProject(item.id)} disabled={opening} data-testid={`ai-project-${item.id}`} className="w-full text-left p-3 hover:bg-[#F8F9FA] border border-transparent hover:border-[#E5E7EB] rounded-sm">
+                  {projects.map((item) => <button key={item.id} onClick={() => openProject(item.id, item.project_type || "html")} disabled={opening} data-testid={`ai-project-${item.id}`} className="w-full text-left p-3 hover:bg-[#F8F9FA] border border-transparent hover:border-[#E5E7EB] rounded-sm">
                     <div className="text-sm font-medium truncate">{item.title}</div><div className="text-xs text-gray-500 mt-1">{item.created_at ? new Date(item.created_at).toLocaleDateString() : "Saved project"}</div>
                   </button>)}
                 </div>
