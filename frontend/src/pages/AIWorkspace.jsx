@@ -506,7 +506,7 @@ export default function AIWorkspace() {
             {project?.project_type === "multi_file" && (
               <section className="bg-white border border-[#E5E7EB] rounded-sm p-5 space-y-3" data-testid="ai-visual-inspector">
                 <h2 className="font-semibold text-sm flex items-center gap-2"><Sparkles size={16} className="text-[#00509E]" /> Visual quality inspector</h2>
-                <p className="text-xs text-gray-500">Capture the current preview at the selected desktop, tablet or mobile width, then upload it. The image is sent to Gemini for analysis; ZEROAXIS does not save it. Avoid screenshots containing passwords or private information. This is not an automatic browser test.</p>
+                <p className="text-xs text-gray-500">Capture the current preview at the selected desktop, tablet or mobile width, then upload it. The image is analyzed to review layout, spacing and visual consistency; ZEROAXIS does not save it. Avoid screenshots containing passwords or private information. This is not an automatic browser test.</p>
                 <input type="file" accept="image/png,image/jpeg,image/webp" onChange={inspectScreenshot} disabled={visualInspecting} aria-label="Upload preview screenshot" className="w-full text-xs file:mr-3 file:rounded-sm file:border-0 file:bg-blue-50 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-[#00509E] hover:file:bg-blue-100" />
                 {visualInspecting && <p className="text-xs text-[#00509E]">Analyzing screenshot…</p>}
                 {visualReport && (
@@ -588,7 +588,7 @@ export default function AIWorkspace() {
               </div>
             </div>
 
-            {loading ? <div className="min-h-[560px] flex flex-col items-center justify-center text-center p-8"><Loader2 size={28} className="animate-spin text-[#00509E] mb-4" /><h3 className="font-semibold mb-1">Building your project</h3><p className="text-sm text-gray-500">The AI is preparing your source files. This may take a little while.</p></div>
+            {loading ? <div className="min-h-[560px] flex flex-col items-center justify-center text-center p-8"><div className="w-full max-w-md rounded-xl border border-[#E5E7EB] bg-white p-7 shadow-sm"><div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-50 text-[#00509E]"><Sparkles size={26} className="animate-pulse" /></div><div className="mb-2 flex items-center justify-center gap-2"><span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" /><span className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-700">Agent working</span></div><h3 className="font-semibold text-lg mb-2">Building your project</h3><p className="text-sm text-gray-500">Understanding your request, preparing the project structure and creating your files. This can take a little while.</p><div className="mt-6 h-1.5 overflow-hidden rounded-full bg-gray-100"><div className="h-full w-1/3 rounded-full bg-[#00509E] animate-pulse" /></div><div className="mt-5 grid grid-cols-3 gap-2 text-[11px] text-gray-500"><span>Understand</span><span>Build</span><span>Prepare preview</span></div></div></div>
               : project ? (
                 project.project_type === "multi_file" ? (
                   showCode ? (
