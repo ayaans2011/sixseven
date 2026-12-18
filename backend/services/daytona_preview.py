@@ -360,19 +360,19 @@ _DIAGNOSTIC_PROCESS_NAMES = {
     "zeroaxis-gateway": "api_gateway",
 }
 _DIAGNOSTIC_SECRET_PATTERNS = (
-    re.compile(r"(?i)(authorization\\s*[:=]\\s*bearer\\s+)\\S+"),
-    re.compile(r"(?i)(api[_-]?key\\s*[:=]\\s*)\\S+"),
-    re.compile(r"(?i)(token\\s*[:=]\\s*)\\S+"),
-    re.compile(r"(?i)(password\\s*[:=]\\s*)\\S+"),
-    re.compile(r"(?i)(secret\\s*[:=]\\s*)\\S+"),
-    re.compile(r"\\bsk-[A-Za-z0-9_-]{12,}\\b"),
+    re.compile(r"(?i)(authorization\s*[:=]\s*bearer\s+)\S+"),
+    re.compile(r"(?i)(api[_-]?key\s*[:=]\s*)\S+"),
+    re.compile(r"(?i)(token\s*[:=]\s*)\S+"),
+    re.compile(r"(?i)(password\s*[:=]\s*)\S+"),
+    re.compile(r"(?i)(secret\s*[:=]\s*)\S+"),
+    re.compile(r"\bsk-[A-Za-z0-9_-]{12,}\b"),
 )
 
 
 def _redact_diagnostic_text(value: str) -> str:
     text = str(value or "")
     for pattern in _DIAGNOSTIC_SECRET_PATTERNS:
-        text = pattern.sub(r"\\1[REDACTED]" if pattern.groups else "[REDACTED]", text)
+        text = pattern.sub(r"\1[REDACTED]" if pattern.groups else "[REDACTED]", text)
     return text[-6000:]
 
 
