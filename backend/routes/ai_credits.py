@@ -434,7 +434,9 @@ async def admin_ai_overview(user: dict = Depends(get_current_user)):
         "generated_projects": project_rows,
         "recent_credit_activity": ledger,
     }
-\n\n@router.get("/config")
+
+
+@router.get("/config")
 async def credit_config(user: dict = Depends(get_current_user)):
     if _admin(user):
         return {"is_admin": True, "unlimited": True}
