@@ -67,6 +67,8 @@ for path in files:
             if source.count("{") != source.count("}"):
                 raise ValueError("CSS braces are unbalanced")
             checked["css"] += 1
+        elif suffix in {".jsx", ".ts", ".tsx"}:
+            warnings.append(f"{suffix} parsing is not supported by this lightweight checker; framework syntax checks were skipped.")
         elif suffix == ".js":
             node = shutil.which("node")
             if node:
