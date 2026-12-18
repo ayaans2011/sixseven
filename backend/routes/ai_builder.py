@@ -585,6 +585,11 @@ async def revise_agent_project_files(project_id: str, data: AgentReviseFilesIn, 
     }
 
 
+class AgentRepairIn(BaseModel):
+    instruction: str = Field(min_length=10, max_length=2000)
+    error_message: str = Field(min_length=1, max_length=8000)
+
+
 @router.post("/projects/{project_id}/repair")
 async def repair_agent_project(project_id: str, data: AgentRepairIn, user: dict = Depends(get_current_user)):
     """Use the configured model to propose corrected source files from a user-supplied build/runtime error."""
