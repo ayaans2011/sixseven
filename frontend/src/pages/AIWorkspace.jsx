@@ -590,6 +590,7 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
       setLivePreviewUrl(data.preview_url || "");
       setBackendPreviewStatus(data.backend_status || "not_detected");
       setApiProxyStatus(data.api_proxy_status || "not_needed");
+      await loadProjects();
       toast.success(data.api_proxy_status === "enabled" ? "Frontend and backend are connected through /api." : "Live preview is ready. It will expire automatically.");
     } catch (error) {
       const message = formatApiErrorDetail(error.response?.data?.detail) || "Could not build or start the live preview.";
@@ -650,6 +651,7 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
       setFiles(proposed);
       setActiveFile(Object.keys(proposed).sort()[0] || "");
       setShowCode(true);
+      await loadProjects();
       toast.success("AI prepared a runtime repair proposal. Review it and save when ready.");
     } catch (error) {
       toast.error(formatApiErrorDetail(error.response?.data?.detail) || "AI runtime repair failed.");
@@ -671,6 +673,7 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
       setActiveFile(Object.keys(data.files || {})[0] || "");
       setShowCode(true);
       setErrorMessage("");
+      await loadProjects();
       toast.success("AI repair proposal generated. Review the files and save when ready.");
     } catch (error) {
       toast.error(formatApiErrorDetail(error.response?.data?.detail) || "AI repair failed.");
@@ -704,6 +707,7 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
       const screenshots = await Promise.all(selected.map(readScreenshot));
       const response = await api.post("/ai/projects/" + project.id + "/visual-inspect-batch", { screenshots });
       setVisualReport(response.data.report);
+      await loadProjects();
       toast.success("Visual inspection completed for " + response.data.reports.length + " viewport(s).");
     } catch (error) {
       toast.error(formatApiErrorDetail(error.response?.data?.detail) || error.message || "Visual inspection failed.");
@@ -723,6 +727,7 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
       setFiles(data.files || {});
       setActiveFile(Object.keys(data.files || {}).sort()[0] || "");
       setShowCode(true);
+      await loadProjects();
       toast.success("Visual repair proposal generated. Review the files and save when ready.");
     } catch (error) {
       toast.error(formatApiErrorDetail(error.response?.data?.detail) || "Could not generate visual fixes.");
