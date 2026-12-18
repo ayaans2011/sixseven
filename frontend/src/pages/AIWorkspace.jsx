@@ -4,6 +4,10 @@ import { ArrowLeft, ArrowUpRight, Code2, Download, FolderOpen, Loader2, Monitor,
 import { toast } from "sonner";
 import api, { formatApiErrorDetail } from "@/lib/api";
 
+// Keep relative asset URLs inside the isolated preview document.
+const PREVIEW_BASE = '<base href="https://zeroaxis-preview.invalid/">';
+
+
 export function createVisualRepairRequest(report) {
   if (!report || !Array.isArray(report.findings)) return null;
   const actionable = report.findings
