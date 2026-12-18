@@ -95,16 +95,30 @@ def test_daytona_preview_installs_dependencies_without_lifecycle_scripts(monkeyp
     daytona_preview.create_daytona_preview(
         {
             "index.html": "<div id='root'></div>",
-            "package.json": '{"scripts":{"dev":"vite"},"dependencies":{"vite":"latest"}}',
+            "package.json": '{"scripts":{"dev":"vite","build":"vite build"},"dependencies":{"vite":"latest"}',
         },
         "project-2",
     )
 
     commands = [command for command, _ in sandbox.commands]
     assert any("--ignore-scripts" in command for command in commands)
+    assert any(command == "npm run build" for command in commands)
     assert any("npm run dev" in command for command in commands)
 
 
 def test_daytona_preview_rejects_path_traversal():
     with pytest.raises(daytona_preview.DaytonaPreviewError):
         daytona_preview._validate_files({"../outside.html": "<h1>bad</h1>"})
+
+
+
+def test_daytona_preview_rejects_invalid_package_json(monkeypatch):
+    monkeypatch.setenv("DAYTONA_API_KEY", "test-key")
+    sandbox = FakeSandbox()
+    install_fake_sdk(monkeypatch, sandbox)
+
+    with pytest.raises(daytona_preview.DaytonaPreviewError, match="package.json is not valid JSON"):
+        daytona_preview.create_daytona_preview(
+            {"package.json": "{not-json}", "index.html": "<div></div>"},
+            "project-invalid-package",
+        )
