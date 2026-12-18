@@ -187,7 +187,9 @@ export default function AIWorkspace() {
   const [livePreviewLoading, setLivePreviewLoading] = useState(false);
   const [runtimeDiagnostics, setRuntimeDiagnostics] = useState(null);
   const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
-  const [diagnosticsRepairing, setDiagnosticsRepairing] = useState(false);\n  const [browserTestRunning, setBrowserTestRunning] = useState(false);\n  const [browserTestReport, setBrowserTestReport] = useState(null);
+  const [diagnosticsRepairing, setDiagnosticsRepairing] = useState(false);
+  const [browserTestRunning, setBrowserTestRunning] = useState(false);
+  const [browserTestReport, setBrowserTestReport] = useState(null);
 
   const updateAgentStep = (label, status, detail = "") => {
     setAgentSteps((current) => {
