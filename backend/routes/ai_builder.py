@@ -22,7 +22,7 @@ from security import get_current_user, audit_log
 from services.ai_agent import MAX_PROJECT_CHARS, generate_project_files, get_max_output_tokens, groq_fallback_enabled, resolve_provider_model, validate_project_files
 from services.agent_planner import create_agent_plan
 from services.render_sandbox import SandboxNotConfigured, run_project_checks
-from services.daytona_preview import DaytonaBuildError, DaytonaNotConfigured, DaytonaPreviewError, create_daytona_preview
+from services.daytona_preview import DaytonaBuildError, DaytonaNotConfigured, DaytonaPreviewError, create_daytona_preview, inspect_daytona_preview
 from services.visual_inspector import analyze_screenshot
 
 router = APIRouter(prefix="/api/ai", tags=["ai-builder"])
@@ -862,3 +862,53 @@ async def create_agent_project_preview(project_id: str, user: dict = Depends(get
         "api_proxy_status": result.get("api_proxy_status", "not_needed"),
         "message": "This preview runs in an isolated sandbox and expires automatically.",
     }
+
+
+MAX_DAYTONA_DIAGNOSTIC_CHECKS_PER_DAY = 12
+
+
+@router.get("/projects/{project_id}/diagnostics")
+async def get_agent_project_diagnostics(project_id: str, user: dict = Depends(get_current_user)):
+    """Read bounded runtime health and process logs for the user's current preview."""
+    try:
+        oid = ObjectId(project_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    db = get_db()
+    project = await db.ai_projects.find_one(
+        {"_id": oid, "user_id": user["id"], "project_type": "multi_file"},
+        {"preview_sandbox_id": 1, "title": 1},
+    )
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    sandbox_id = project.get("preview_sandbox_id")
+    if not sandbox_id:
+        raise HTTPException(status_code=409, detail="Start a live preview before checking runtime diagnostics.")
+
+    now = datetime.now(timezone.utc)
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+    checks_today = await db.ai_daytona_diagnostic_runs.count_documents({
+        "user_id": user["id"],
+        "created_at": {"$gte": day_start},
+    })
+    if checks_today >= MAX_DAYTONA_DIAGNOSTIC_CHECKS_PER_DAY:
+        raise HTTPException(status_code=429, detail="Daily runtime diagnostic limit reached. Try again tomorrow.")
+
+    try:
+        result = await asyncio.to_thread(inspect_daytona_preview, sandbox_id)
+    except DaytonaNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    except DaytonaPreviewError as exc:
+        logger.warning("Daytona diagnostics unavailable for project_id=%s: %s", project_id, str(exc)[:200])
+        raise HTTPException(status_code=410, detail=str(exc))
+
+    created_at = datetime.now(timezone.utc).isoformat()
+    await db.ai_daytona_diagnostic_runs.insert_one({
+        "user_id": user["id"],
+        "project_id": str(oid),
+        "created_at": created_at,
+        "health": result.get("health"),
+    })
+    await audit_log("ai_agent_preview_diagnostics", user["id"], user.get("email"), "ai_project", str(oid))
+    return {"project_id": project_id, "title": project.get("title", "Untitled project"), **result}

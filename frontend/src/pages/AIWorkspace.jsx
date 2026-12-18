@@ -181,6 +181,9 @@ export default function AIWorkspace() {
   const [backendPreviewStatus, setBackendPreviewStatus] = useState("not_detected");
   const [apiProxyStatus, setApiProxyStatus] = useState("not_needed");
   const [livePreviewLoading, setLivePreviewLoading] = useState(false);
+  const [runtimeDiagnostics, setRuntimeDiagnostics] = useState(null);
+  const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
+  const [diagnosticsRepairing, setDiagnosticsRepairing] = useState(false);
 
   const updateAgentStep = (label, status, detail = "") => {
     setAgentSteps((current) => {
@@ -472,6 +475,7 @@ export default function AIWorkspace() {
     if (!project?.id || project.project_type !== "multi_file" || livePreviewLoading) return;
     setLivePreviewLoading(true);
     setLivePreviewUrl("");
+    setRuntimeDiagnostics(null);
     setBackendPreviewStatus("not_detected");
     setApiProxyStatus("not_needed");
     setAgentSteps([
@@ -528,6 +532,48 @@ export default function AIWorkspace() {
       setAgentConversation((current) => [...current, { role: "assistant", content: "I couldn't complete the build/preview workflow: " + message }]);
       toast.error(message);
     } finally { setLivePreviewLoading(false); }
+  };
+
+
+  const checkRuntimeDiagnostics = async () => {
+    if (!project?.id || !livePreviewUrl || diagnosticsLoading) return;
+    setDiagnosticsLoading(true);
+    try {
+      const { data } = await api.get(`/ai/projects/${project.id}/diagnostics`);
+      setRuntimeDiagnostics(data);
+      toast.success(data.health === "healthy" ? "Runtime checks passed." : "Runtime issues detected. Review the process logs.");
+    } catch (error) {
+      const message = formatApiErrorDetail(error.response?.data?.detail) || "Could not read runtime diagnostics.";
+      toast.error(message);
+    } finally { setDiagnosticsLoading(false); }
+  };
+
+  const repairFromRuntimeDiagnostics = async () => {
+    if (!project?.id || !runtimeDiagnostics || diagnosticsRepairing) return;
+    const error_message = JSON.stringify({
+      health: runtimeDiagnostics.health,
+      sandbox_state: runtimeDiagnostics.sandbox_state,
+      issues: runtimeDiagnostics.issues,
+      ports: runtimeDiagnostics.ports,
+      processes: (runtimeDiagnostics.processes || []).map((item) => ({
+        name: item.name, state: item.state, exit_code: item.exit_code,
+        logs: String(item.logs || "").slice(-2500),
+      })),
+    }).slice(0, 7800);
+    setDiagnosticsRepairing(true);
+    try {
+      const { data } = await api.post(`/ai/projects/${project.id}/repair`, {
+        instruction: "Diagnose and fix the runtime startup or process errors shown in these diagnostics. Preserve the existing framework, architecture, design, routes, content, features and working interactions. Make the smallest necessary changes. Return the complete project file map.",
+        error_message,
+      });
+      const proposed = data.files || {};
+      setFiles(proposed);
+      setActiveFile(Object.keys(proposed).sort()[0] || "");
+      setShowCode(true);
+      toast.success("AI prepared a runtime repair proposal. Review it and save when ready.");
+    } catch (error) {
+      toast.error(formatApiErrorDetail(error.response?.data?.detail) || "AI runtime repair failed.");
+    } finally { setDiagnosticsRepairing(false); }
   };
 
   const repairProject = async () => {
@@ -824,7 +870,7 @@ export default function AIWorkspace() {
                         <textarea aria-label="Edit project file" spellCheck={false} value={files[activeFile] || ""} onChange={(event) => updateActiveFile(event.target.value)} disabled={!activeFile} className="w-full min-h-[610px] p-4 text-xs leading-relaxed bg-[#0A1128] text-gray-100 font-mono resize-y border-0 focus:outline-none" />
                       </div>
                     </div>
-                  ) : livePreviewUrl ? <div className="w-full space-y-2 p-2 md:p-4"><p className="text-xs text-gray-600">Running in an isolated Daytona sandbox. The signed preview link expires after one hour; the sandbox is scheduled for automatic deletion after 30 minutes.</p><iframe key={livePreviewUrl} title={project.title || "ZEROAXIS live preview"} data-testid="ai-live-preview-frame" sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer" src={livePreviewUrl} style={{ width: "100%", minHeight: "620px", display: "block" }} className="border border-[#D1D5DB] bg-white shadow-sm" /><a href={livePreviewUrl} target="_blank" rel="noreferrer" className="text-sm text-[#00509E] underline">Open preview in a new tab</a>{backendPreviewStatus === "running" && apiProxyStatus === "enabled" ? <div className="mt-3 rounded-lg border border-[#D1D5DB] bg-white p-3 space-y-1" data-testid="ai-backend-preview-status"><div className="flex items-center gap-2"><span className="inline-block h-2 w-2 rounded-full bg-green-600" /><p className="text-sm font-medium text-gray-800">Frontend and FastAPI backend are connected</p></div><p className="text-xs text-gray-600">Requests to /api are routed to the FastAPI service inside this isolated preview. Other page requests are routed to the frontend. Refresh the page after code changes; live hot-reload through the gateway is not supported yet.</p></div> : null}</div> : previewBlocker ? (
+                  ) : livePreviewUrl ? <div className="w-full space-y-2 p-2 md:p-4"><div className="flex flex-wrap items-center gap-2"><button type="button" onClick={checkRuntimeDiagnostics} disabled={diagnosticsLoading} className="zx-btn-secondary text-xs" data-testid="ai-runtime-diagnostics-button">{diagnosticsLoading ? "Checking runtime…" : "Check runtime & logs"}</button>{runtimeDiagnostics?.health === "degraded" ? <button type="button" onClick={repairFromRuntimeDiagnostics} disabled={diagnosticsRepairing} className="zx-btn-primary text-xs" data-testid="ai-runtime-repair-button">{diagnosticsRepairing ? "Preparing repair…" : "Ask AI to fix runtime errors"}</button> : null}</div>{runtimeDiagnostics ? <section className="rounded-lg border border-[#D1D5DB] bg-white p-3 space-y-3" data-testid="ai-runtime-diagnostics"><div className="flex flex-wrap items-center gap-2"><span className={runtimeDiagnostics.health === "healthy" ? "h-2 w-2 rounded-full bg-green-600" : "h-2 w-2 rounded-full bg-amber-500"} /><p className="text-sm font-semibold">Runtime: {runtimeDiagnostics.health === "healthy" ? "Healthy" : "Needs attention"}</p><span className="text-xs text-gray-500">Sandbox: {runtimeDiagnostics.sandbox_state}</span></div>{(runtimeDiagnostics.issues || []).length ? <p className="text-xs text-amber-700">Issues: {runtimeDiagnostics.issues.join(", ")}</p> : <p className="text-xs text-gray-600">Expected processes and preview ports are running.</p>}<div className="grid gap-2 md:grid-cols-3">{(runtimeDiagnostics.processes || []).map((item) => <div key={item.name} className="rounded border border-gray-200 p-2"><p className="text-xs font-medium">{item.name}: {item.state}{item.exit_code !== null && item.exit_code !== undefined ? ` (exit ${item.exit_code})` : ""}</p>{item.logs ? <pre className="mt-2 max-h-36 overflow-auto whitespace-pre-wrap break-words text-[10px] text-gray-600">{item.logs}</pre> : <p className="mt-1 text-[10px] text-gray-500">No recent log output.</p>}</div>)}</div></section> : null}<p className="text-xs text-gray-600">Running in an isolated Daytona sandbox. The signed preview link expires after one hour; the sandbox is scheduled for automatic deletion after 30 minutes.</p><iframe key={livePreviewUrl} title={project.title || "ZEROAXIS live preview"} data-testid="ai-live-preview-frame" sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer" src={livePreviewUrl} style={{ width: "100%", minHeight: "620px", display: "block" }} className="border border-[#D1D5DB] bg-white shadow-sm" /><a href={livePreviewUrl} target="_blank" rel="noreferrer" className="text-sm text-[#00509E] underline">Open preview in a new tab</a>{backendPreviewStatus === "running" && apiProxyStatus === "enabled" ? <div className="mt-3 rounded-lg border border-[#D1D5DB] bg-white p-3 space-y-1" data-testid="ai-backend-preview-status"><div className="flex items-center gap-2"><span className="inline-block h-2 w-2 rounded-full bg-green-600" /><p className="text-sm font-medium text-gray-800">Frontend and FastAPI backend are connected</p></div><p className="text-xs text-gray-600">Requests to /api are routed to the FastAPI service inside this isolated preview. Other page requests are routed to the frontend. Refresh the page after code changes; live hot-reload through the gateway is not supported yet.</p></div> : null}</div> : previewBlocker ? (
                     <div className="min-h-[560px] p-8 flex flex-col items-center justify-center text-center" role="status" data-testid="ai-preview-unavailable">
                       <Code2 size={28} className="text-[#00509E] mb-3" />
                       <h3 className="font-semibold mb-2">Live preview is not available for this project yet</h3>
