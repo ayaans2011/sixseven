@@ -30,6 +30,7 @@ describe("createVisualRepairRequest", () => {
       severity: "medium", title: `Finding ${index}`, detail: "Spacing issue", recommendation: "Adjust spacing",
     }));
     const request = createVisualRepairRequest({ findings });
-    expect((request.error_message.match(/Finding \\d+/g) || [])).toHaveLength(8);
+    expect(request.error_message).toContain("Finding 7");
+    expect(request.error_message).not.toContain("Finding 8");
   });
 });
