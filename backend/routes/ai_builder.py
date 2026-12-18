@@ -37,6 +37,11 @@ MAX_SANDBOX_RUNS_PER_DAY = 1
 MAX_VISUAL_INSPECTION_BATCHES_PER_DAY = 3
 
 
+def _is_admin_user(user: dict) -> bool:
+    """Return True only for an authenticated user whose database role is admin."""
+    return isinstance(user, dict) and user.get("role") == "admin"
+
+
 class GenerateWebsiteIn(BaseModel):
     prompt: str = Field(min_length=20, max_length=5000)
     title: Optional[str] = Field(default=None, max_length=80)
@@ -251,11 +256,11 @@ async def generate_website(data: GenerateWebsiteIn, user: dict = Depends(get_cur
     db = get_db()
     now = datetime.now(timezone.utc)
     day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
-    used_today = await db.ai_projects.count_documents({
+    used_today = 0 if _is_admin_user(user) else await db.ai_projects.count_documents({
         "user_id": user["id"],
         "created_at": {"$gte": day_start},
     })
-    if used_today >= MAX_GENERATIONS_PER_DAY:
+    if not _is_admin_user(user) and used_today >= MAX_GENERATIONS_PER_DAY:
         raise HTTPException(status_code=429, detail=f"Daily limit reached ({MAX_GENERATIONS_PER_DAY} generations). Try again tomorrow.")
 
     html = await asyncio.to_thread(_generate_html, data.prompt.strip())
@@ -352,11 +357,11 @@ async def revise_project(project_id: str, data: ReviseWebsiteIn, user: dict = De
 
     now = datetime.now(timezone.utc)
     day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
-    revisions_today = await db.ai_revisions.count_documents({
+    revisions_today = 0 if _is_admin_user(user) else await db.ai_revisions.count_documents({
         "user_id": user["id"],
         "created_at": {"$gte": day_start},
     })
-    if revisions_today >= MAX_REVISIONS_PER_DAY:
+    if not _is_admin_user(user) and revisions_today >= MAX_REVISIONS_PER_DAY:
         raise HTTPException(status_code=429, detail=f"Daily AI revision limit reached ({MAX_REVISIONS_PER_DAY}). Try again tomorrow.")
 
     html = await asyncio.to_thread(_generate_html, data.instruction.strip(), existing_html)
@@ -390,7 +395,20 @@ async def get_usage(user: dict = Depends(get_current_user)):
         "user_id": user["id"],
         "created_at": {"$gte": day_start},
     })
+    if _is_admin_user(user):
+        return {
+            "is_admin": True,
+            "unlimited": True,
+            "limit": None,
+            "used": used,
+            "remaining": None,
+            "revisions_limit": None,
+            "revisions_used": revisions_used,
+            "revisions_remaining": None,
+        }
     return {
+        "is_admin": False,
+        "unlimited": False,
         "limit": MAX_GENERATIONS_PER_DAY,
         "used": used,
         "remaining": max(0, MAX_GENERATIONS_PER_DAY - used),
@@ -437,15 +455,19 @@ async def generate_agent_project(data: AgentGenerateIn, user: dict = Depends(get
     db = get_db()
     now = datetime.now(timezone.utc)
     day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
-    used_today = await db.ai_projects.count_documents({
-        "user_id": user["id"],
-        "created_at": {"$gte": day_start},
-        "generation_job_id": {"$exists": False},
-    })
-    queued_today = await db.ai_generation_jobs.count_documents({
-        "user_id": user["id"], "created_at": {"$gte": day_start},
-    })
-    if used_today + queued_today >= MAX_GENERATIONS_PER_DAY:
+    if _is_admin_user(user):
+        used_today = 0
+        queued_today = 0
+    else:
+        used_today = await db.ai_projects.count_documents({
+            "user_id": user["id"],
+            "created_at": {"$gte": day_start},
+            "generation_job_id": {"$exists": False},
+        })
+        queued_today = await db.ai_generation_jobs.count_documents({
+            "user_id": user["id"], "created_at": {"$gte": day_start},
+        })
+    if not _is_admin_user(user) and used_today + queued_today >= MAX_GENERATIONS_PER_DAY:
         raise HTTPException(status_code=429, detail=f"Daily limit reached ({MAX_GENERATIONS_PER_DAY} generations). Try again tomorrow.")
 
     created_at = now.isoformat()
@@ -511,11 +533,11 @@ async def inspect_agent_project_screenshot(project_id: str, data: VisualInspectI
         raise HTTPException(status_code=404, detail="Project not found")
     now = datetime.now(timezone.utc)
     day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
-    inspections_today = await db.ai_visual_inspection_runs.count_documents({
+    inspections_today = 0 if _is_admin_user(user) else await db.ai_visual_inspection_runs.count_documents({
         "user_id": user["id"],
         "created_at": {"$gte": day_start},
     })
-    if inspections_today >= MAX_VISUAL_INSPECTION_BATCHES_PER_DAY:
+    if not _is_admin_user(user) and inspections_today >= MAX_VISUAL_INSPECTION_BATCHES_PER_DAY:
         raise HTTPException(status_code=429, detail="Daily visual inspection limit reached (3 batches). Try again tomorrow.")
     try:
         image_bytes = base64.b64decode(data.screenshot_base64, validate=True)
@@ -553,11 +575,11 @@ async def inspect_agent_project_screenshots(project_id: str, data: VisualInspect
 
     now = datetime.now(timezone.utc)
     day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
-    inspections_today = await db.ai_visual_inspection_runs.count_documents({
+    inspections_today = 0 if _is_admin_user(user) else await db.ai_visual_inspection_runs.count_documents({
         "user_id": user["id"],
         "created_at": {"$gte": day_start},
     })
-    if inspections_today >= MAX_VISUAL_INSPECTION_BATCHES_PER_DAY:
+    if not _is_admin_user(user) and inspections_today >= MAX_VISUAL_INSPECTION_BATCHES_PER_DAY:
         raise HTTPException(status_code=429, detail="Daily visual inspection limit reached (3 batches). Try again tomorrow.")
 
     reports = []
@@ -649,12 +671,12 @@ async def revise_agent_project_files(project_id: str, data: AgentReviseFilesIn, 
 
     now = datetime.now(timezone.utc)
     day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
-    revisions_today = await db.ai_revisions.count_documents({
+    revisions_today = 0 if _is_admin_user(user) else await db.ai_revisions.count_documents({
         "user_id": user["id"],
         "created_at": {"$gte": day_start},
         "kind": "agent_revision",
     })
-    if revisions_today >= MAX_REVISIONS_PER_DAY:
+    if not _is_admin_user(user) and revisions_today >= MAX_REVISIONS_PER_DAY:
         raise HTTPException(status_code=429, detail=f"Daily AI project revision limit reached ({MAX_REVISIONS_PER_DAY}). Try again tomorrow.")
 
     revision_prompt = (
@@ -708,12 +730,12 @@ async def repair_agent_project(project_id: str, data: AgentRepairIn, user: dict 
     existing_files = project.get("files") or {}
     now = datetime.now(timezone.utc)
     day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
-    repairs_today = await db.ai_revisions.count_documents({
+    repairs_today = 0 if _is_admin_user(user) else await db.ai_revisions.count_documents({
         "user_id": user["id"],
         "created_at": {"$gte": day_start},
         "kind": "agent_repair",
     })
-    if repairs_today >= MAX_REVISIONS_PER_DAY:
+    if not _is_admin_user(user) and repairs_today >= MAX_REVISIONS_PER_DAY:
         raise HTTPException(status_code=429, detail=f"Daily AI repair limit reached ({MAX_REVISIONS_PER_DAY}). Try again tomorrow.")
     repair_prompt = (
         "Repair this existing project while preserving its architecture and unrelated features. "
