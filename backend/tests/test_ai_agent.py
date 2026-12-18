@@ -237,3 +237,50 @@ def test_output_token_limit_is_bounded(monkeypatch):
     assert ai_agent.get_max_output_tokens() == 16000
     monkeypatch.setenv("AI_MAX_OUTPUT_TOKENS", "100")
     assert ai_agent.get_max_output_tokens() == 1024
+
+
+
+def test_request_project_json_uses_canonical_qwen_even_if_legacy_model_is_set(monkeypatch):
+    from types import SimpleNamespace
+    import services.ai_agent as ai_agent
+
+    captured = {}
+    monkeypatch.setenv("AI_PROVIDER", "aicredits")
+    monkeypatch.setenv("AI_API_KEY", "legacy-key")
+    monkeypatch.setenv("AICREDITS_API_KEY", "aicredits-key")
+    monkeypatch.setenv("AI_MODEL", "openai/gpt-oss-120b")
+    monkeypatch.delenv("AICREDITS_MODEL", raising=False)
+    monkeypatch.delenv("AI_ALLOW_GROQ_FALLBACK", raising=False)
+
+    def fake_post(url, **kwargs):
+        captured["model"] = kwargs["json"]["model"]
+        return SimpleNamespace(
+            status_code=200,
+            json=lambda: {"choices": [{"message": {"content": '{"files":{"index.html":"<html></html>"}}'}}]},
+        )
+
+    monkeypatch.setattr(ai_agent.requests, "post", fake_post)
+    assert "index.html" in ai_agent._request_project_json("Create a small website")
+    assert captured["model"] == "qwen/qwen3-coder"
+
+
+def test_aicredits_model_not_found_returns_configuration_error(monkeypatch):
+    from types import SimpleNamespace
+    import services.ai_agent as ai_agent
+
+    monkeypatch.setenv("AI_PROVIDER", "aicredits")
+    monkeypatch.setenv("AICREDITS_API_KEY", "test-key")
+    monkeypatch.setenv("AICREDITS_MODEL", "qwen/qwen3-coder")
+
+    def fake_post(url, **kwargs):
+        return SimpleNamespace(
+            status_code=404,
+            headers={},
+            json=lambda: {"error": {"message": "model not found"}},
+        )
+
+    monkeypatch.setattr(ai_agent.requests, "post", fake_post)
+    with pytest.raises(HTTPException) as exc:
+        ai_agent._request_project_json("Create a small website")
+    assert exc.value.status_code == 503
+    assert "AICREDITS_MODEL" in exc.value.detail
