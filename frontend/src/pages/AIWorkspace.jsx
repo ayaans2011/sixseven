@@ -151,6 +151,8 @@ export default function AIWorkspace() {
   const [loading, setLoading] = useState(false);
   const [agentSteps, setAgentSteps] = useState([]);
   const [agentConversation, setAgentConversation] = useState([]);
+  const [followupInstruction, setFollowupInstruction] = useState("");
+  const [followupLoading, setFollowupLoading] = useState(false);
   const [opening, setOpening] = useState(false);
   const [remaining, setRemaining] = useState(5);
   const [showCode, setShowCode] = useState(false);
