@@ -36,7 +36,7 @@ def _admin(user):
 
 async def ensure_wallet(user_id: str):
     db = get_db()
-    await db.ai_credit_wallets.update_one(
+    created = await db.ai_credit_wallets.update_one(
         {"user_id": user_id},
         {"$setOnInsert": {
             "user_id": user_id,
@@ -47,6 +47,16 @@ async def ensure_wallet(user_id: str):
         }},
         upsert=True,
     )
+    if created.upserted_id:
+        await db.ai_credit_ledger.update_one(
+            {"operation_id": "welcome:" + user_id},
+            {"$setOnInsert": {
+                "operation_id": "welcome:" + user_id, "user_id": user_id,
+                "delta_milli": WELCOME_MILLI, "status": "welcome",
+                "description": "One-time new customer welcome credits", "created_at": _now(),
+            }},
+            upsert=True,
+        )
     return await db.ai_credit_wallets.find_one({"user_id": user_id})
 
 
