@@ -28,7 +28,7 @@ export default function Header() {
       <div className="container-page flex items-center h-16 justify-between">
         <Link to="/" data-testid="logo-link" className="flex items-baseline gap-2">
           <span className="font-serif text-2xl font-bold text-[#0A1128] tracking-tight">ZEROAXIS</span>
-          <span className="hidden sm:inline text-[11px] text-[#6B7280] uppercase tracking-wider">Technology &amp; Digital Services</span>
+          <span className="hidden sm:inline text-[11px] text-[#6B7280] uppercase tracking-wider">Digital Consultancy</span>
         </Link>
 
         <nav className="hidden lg:flex items-center gap-1">
