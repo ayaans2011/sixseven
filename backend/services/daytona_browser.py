@@ -1,0 +1,124 @@
+"""Run bounded Playwright smoke tests inside an existing user's Daytona preview sandbox.
+
+The browser is restricted to the preview's loopback ports. No external URLs are
+visited, no form submissions are made, and screenshots/log output are bounded.
+"""
+import json
+import os
+import textwrap
+from typing import Any
+
+from services.daytona_preview import DaytonaNotConfigured, DaytonaPreviewError
+
+BROWSER_SCRIPT_PATH = "/tmp/zeroaxis_playwright_smoke.py"
+BROWSER_REPORT_PATH = "/tmp/zeroaxis_playwright_report.json"
+BROWSER_SCRIPT = r"""
+import asyncio, base64, json
+from playwright.async_api import async_playwright
+
+async def main():
+    report = {
+        "status": "failed", "url": "http://127.0.0.1:4173/",
+        "title": "", "page_errors": [], "console_errors": [],
+        "failed_requests": [], "external_requests_blocked": 0,
+        "links_checked": 0, "buttons_found": 0, "forms_found": 0,
+        "screenshot_base64": None, "limitations": [
+            "Smoke test only: controls are inspected, not submitted or clicked.",
+            "Requests outside the local preview are blocked by the browser.",
+            "This is not a full accessibility, security, or cross-browser audit."
+        ]
+    }
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
+        context = await browser.new_context(viewport={"width": 1280, "height": 800}, accept_downloads=False)
+        page = await context.new_page()
+        async def guard(route):
+            url = route.request.url
+            if url.startswith(("data:", "blob:")):
+                await route.continue_()
+                return
+            try:
+                from urllib.parse import urlsplit
+                parsed = urlsplit(url)
+                allowed = parsed.scheme in ("http", "https") and parsed.hostname in ("127.0.0.1", "localhost") and parsed.port in (4173, 4174, 8000)
+            except Exception:
+                allowed = False
+            if allowed:
+                await route.continue_()
+            else:
+                report["external_requests_blocked"] += 1
+                await route.abort()
+        await page.route("**/*", guard)
+        page.on("pageerror", lambda error: report["page_errors"].append(str(error)[:500]) if len(report["page_errors"]) < 20 else None)
+        page.on("console", lambda msg: report["console_errors"].append(msg.text[:500]) if msg.type == "error" and len(report["console_errors"]) < 20 else None)
+        page.on("requestfailed", lambda request: report["failed_requests"].append({"url": request.url[:300], "error": (request.failure or "")[:200]}) if len(report["failed_requests"]) < 20 else None)
+        try:
+            response = await page.goto(report["url"], wait_until="domcontentloaded", timeout=25000)
+            report["http_status"] = response.status if response else None
+            await page.wait_for_timeout(1200)
+            report["title"] = (await page.title())[:200]
+            report["body_text_length"] = len((await page.locator("body").inner_text())[:10000])
+            report["links_checked"] = await page.locator("a[href]").count()
+            report["buttons_found"] = await page.locator("button, [role=button]").count()
+            report["forms_found"] = await page.locator("form").count()
+            report["screenshot_base64"] = base64.b64encode(await page.screenshot(type="jpeg", quality=55, full_page=False)).decode("ascii")
+            report["status"] = "passed" if response and response.status < 400 and not report["page_errors"] else "failed"
+        except Exception as exc:
+            report["fatal_error"] = str(exc)[:700]
+        await context.close()
+        await browser.close()
+    with open("/tmp/zeroaxis_playwright_report.json", "w", encoding="utf-8") as handle:
+        json.dump(report, handle)
+asyncio.run(main())
+"""
+
+
+def run_daytona_browser_tests(sandbox_id: str) -> dict[str, Any]:
+    """Install/use Playwright in the isolated sandbox and test only its loopback preview."""
+    if not os.environ.get("DAYTONA_API_KEY", "").strip():
+        raise DaytonaNotConfigured("Daytona is not configured on the backend.")
+    if not isinstance(sandbox_id, str) or not sandbox_id.strip() or len(sandbox_id) > 256:
+        raise DaytonaPreviewError("The preview sandbox reference is invalid.")
+    try:
+        from daytona import Daytona
+    except ImportError as exc:
+        raise DaytonaNotConfigured("The Daytona Python SDK is not installed.") from exc
+    try:
+        with Daytona() as daytona:
+            sandbox = daytona.v2.get(sandbox_id)
+            if str(getattr(sandbox, "state", "unknown")) != "started":
+                raise DaytonaPreviewError("The preview sandbox is no longer running. Start a new live preview.")
+            if not sandbox.ports.is_in_use(4173):
+                raise DaytonaPreviewError("The preview server is not running. Start a live preview first.")
+            install = sandbox.process.run(
+                "python3 -m pip install --disable-pip-version-check --no-input --quiet playwright",
+                cwd="/tmp", timeout=120, execution_timeout=120,
+            )
+            if getattr(install, "exit_code", None) != 0:
+                raise DaytonaPreviewError("Playwright could not be installed in the preview sandbox.")
+            browser_install = sandbox.process.run(
+                "python3 -m playwright install chromium",
+                cwd="/tmp", timeout=180, execution_timeout=180,
+            )
+            if getattr(browser_install, "exit_code", None) != 0:
+                raise DaytonaPreviewError("Chromium could not be prepared in the preview sandbox. No browser test was run.")
+            sandbox.fs.write_text(BROWSER_SCRIPT_PATH, BROWSER_SCRIPT)
+            result = sandbox.process.run(
+                "python3 /tmp/zeroaxis_playwright_smoke.py",
+                cwd="/tmp", timeout=60, execution_timeout=60,
+            )
+            if getattr(result, "exit_code", None) != 0:
+                raise DaytonaPreviewError("The isolated browser test could not finish.")
+            raw = sandbox.fs.read_text(BROWSER_REPORT_PATH)
+            report = json.loads(raw)
+            screenshot = report.pop("screenshot_base64", None)
+            if isinstance(screenshot, str) and len(screenshot) > 1_500_000:
+                screenshot = None
+            report["screenshot_base64"] = screenshot
+            report["browser"] = "Playwright Chromium"
+            report["sandbox_isolated"] = True
+            return report
+    except DaytonaPreviewError:
+        raise
+    except Exception as exc:
+        raise DaytonaPreviewError("The isolated Playwright browser test failed. Check preview diagnostics and retry.") from exc
