@@ -96,7 +96,7 @@ def _extract_html(content: str) -> str:
     return value
 
 
-def _generate_html(prompt: str, existing_html: Optional[str] = None, max_output_tokens: Optional[int] = None) -> str:
+def _generate_html(prompt: str, existing_html: Optional[str] = None, max_output_tokens: Optional[int] = None, return_usage: bool = False):
     output_budget = max(2048, min(int(max_output_tokens or get_max_output_tokens()), 8192))
     provider = os.environ.get("AI_PROVIDER", "gemini").strip().lower()
     model = os.environ.get("AI_MODEL", "").strip()
@@ -241,7 +241,11 @@ def _generate_html(prompt: str, existing_html: Optional[str] = None, max_output_
             raise HTTPException(status_code=502, detail="The AI provider could not complete this generation. Check the provider configuration and try again.")
 
         payload = response.json()
+        usage_data = payload.get("usageMetadata") or {}
         if provider == "gemini":
+            usage = {"input_tokens": int(usage_data.get("promptTokenCount", 0) or 0),
+                     "output_tokens": int(usage_data.get("candidatesTokenCount", 0) or 0),
+                     "total_tokens": int(usage_data.get("totalTokenCount", 0) or 0)}
             candidates = payload.get("candidates") or []
             parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
             content = "\\n".join(
@@ -249,9 +253,16 @@ def _generate_html(prompt: str, existing_html: Optional[str] = None, max_output_
             )
         else:
             content = payload.get("choices", [{}])[0].get("message", {}).get("content", "")
+            usage_data = payload.get("usage") or {}
+            usage = {"input_tokens": int(usage_data.get("prompt_tokens", 0) or 0),
+                     "output_tokens": int(usage_data.get("completion_tokens", 0) or 0),
+                     "total_tokens": int(usage_data.get("total_tokens", 0) or 0)}
+        if not usage["total_tokens"]:
+            usage["total_tokens"] = usage["input_tokens"] + usage["output_tokens"]
         if not content:
             raise HTTPException(status_code=502, detail="The AI provider returned an empty response. Please try again.")
-        return _extract_html(content)
+        html = _extract_html(content)
+        return (html, usage, provider, model) if return_usage else html
     except HTTPException:
         raise
     except requests.Timeout:
