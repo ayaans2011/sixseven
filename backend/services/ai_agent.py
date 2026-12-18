@@ -14,7 +14,7 @@ from fastapi import HTTPException
 MAX_PROJECT_FILES = 30
 MAX_FILE_CHARS = 80_000
 MAX_PROJECT_CHARS = 600_000
-ALLOWED_SUFFIXES = {".html", ".css", ".js", ".jsx", ".ts", ".tsx", ".json", ".md", ".svg", ".txt"}
+ALLOWED_SUFFIXES = {".html", ".css", ".js", ".jsx", ".ts", ".tsx", ".json", ".md", ".svg", ".txt", ".py", ".toml", ".yaml", ".yml", ".xml", ".ini", ".cfg", ".go", ".java", ".kt", ".swift", ".rs", ".c", ".h", ".cpp", ".hpp", ".cs", ".php", ".rb", ".sql"}
 BLOCKED_NAMES = {".env", ".env.local", ".env.production", "id_rsa", "id_ed25519"}
 
 
@@ -56,8 +56,9 @@ def validate_project_files(raw: str) -> Dict[str, str]:
         if path in cleaned:
             raise HTTPException(status_code=502, detail="The AI returned duplicate file paths.")
         cleaned[path] = content
-    if not any(path.rsplit("/", 1)[-1] in {"index.html", "package.json"} for path in cleaned):
-        raise HTTPException(status_code=502, detail="The project must include index.html or package.json.")
+    entry_files = {"index.html", "package.json", "main.py", "app.py", "pyproject.toml", "go.mod", "Cargo.toml", "pom.xml", "build.gradle", "composer.json"}
+    if not any(path.rsplit("/", 1)[-1] in entry_files for path in cleaned):
+        raise HTTPException(status_code=502, detail="The project must include a recognised entry file such as index.html, package.json, main.py, or go.mod.")
     return cleaned
 
 
@@ -71,7 +72,7 @@ def _request_project_json(prompt: str) -> str:
         raise HTTPException(status_code=503, detail=f"AI generation is not configured. Add {key_name} to the backend environment.")
     system_prompt = (
         "You are ZEROAXIS AI, an expert full-stack project architect and coding agent. "
-        "Create a complete, coherent multi-file website project from the user's requirements. "
+        "Create a complete, coherent multi-file software project from the user's requirements. Support requested languages and frameworks such as HTML/CSS/JavaScript, React/TypeScript, Python/FastAPI, Go, Java, and other source formats represented in the allowed file extensions. "
         "Return ONLY valid JSON in this exact shape: {\"files\":{\"index.html\":\"...\",\"src/...\":\"...\"}}. "
         "Use relative local imports, include every required source file, and make the project responsive and accessible. "
         "Prefer a dependency-light static web project unless the user explicitly requests a framework. "
