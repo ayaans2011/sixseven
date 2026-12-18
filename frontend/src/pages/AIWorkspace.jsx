@@ -37,6 +37,8 @@ export default function AIWorkspace() {
   const [repairInstruction, setRepairInstruction] = useState("Fix the errors while preserving the existing features.");
   const [errorMessage, setErrorMessage] = useState("");
   const [repairing, setRepairing] = useState(false);
+  const [planning, setPlanning] = useState(false);
+  const [projectPlan, setProjectPlan] = useState(null);
 
   const previewDocument = useMemo(() => makeStaticPreview(files), [files]);
 
@@ -50,6 +52,22 @@ export default function AIWorkspace() {
   };
 
   useEffect(() => { loadProjects(); }, []);
+
+  const planProject = async () => {
+    if (prompt.trim().length < 30) {
+      toast.error("Describe your project in at least 30 characters before planning.");
+      return;
+    }
+    setPlanning(true);
+    setProjectPlan(null);
+    try {
+      const { data } = await api.post("/ai/agent/plan", { prompt: prompt.trim() });
+      setProjectPlan(data.plan);
+      toast.success("Your implementation plan is ready.");
+    } catch (error) {
+      toast.error(formatApiErrorDetail(error.response?.data?.detail) || "Could not create a project plan.");
+    } finally { setPlanning(false); }
+  };
 
   const generate = async (event) => {
     event.preventDefault();
@@ -230,11 +248,36 @@ export default function AIWorkspace() {
                 <textarea id="ai-prompt" data-testid="ai-prompt-input" value={prompt} onChange={(event) => setPrompt(event.target.value)} minLength={mode === "multi_file" ? 30 : 20} maxLength={8000} rows={9} placeholder="Build a responsive tuition-centre website with a home page, course cards, enquiry form UI, contact section, and separate HTML, CSS and JavaScript files. Use React or another framework if requested." className="w-full border border-[#D1D5DB] rounded-sm p-3 text-sm leading-relaxed resize-y" />
                 <div className="text-xs text-gray-500 text-right mt-1">{prompt.length}/8000</div>
               </div>
+              <button type="button" onClick={planProject} data-testid="ai-plan-button" disabled={planning || loading || prompt.trim().length < 30} className="w-full min-h-10 flex items-center justify-center gap-2 border border-[#00509E] text-[#00509E] hover:bg-blue-50 disabled:opacity-50 text-sm font-semibold rounded-sm px-4 py-2">
+                {planning ? <><Loader2 size={15} className="animate-spin" /> Planning project…</> : <><Sparkles size={15} /> Plan before generating</>}
+              </button>
               <button type="submit" data-testid="ai-generate-button" disabled={loading || prompt.trim().length < (mode === "multi_file" ? 30 : 20)} className="w-full min-h-11 flex items-center justify-center gap-2 bg-[#00509E] hover:bg-[#003E7A] disabled:opacity-50 text-white text-sm font-semibold rounded-sm px-4 py-3">
                 {loading ? <><Loader2 size={16} className="animate-spin" /> Generating project…</> : <><Sparkles size={16} /> Generate {mode === "multi_file" ? "full project" : "website"} <ArrowUpRight size={16} /></>}
               </button>
               <p className="text-xs text-gray-500">Daily limit: {remaining} generations remaining. Projects are saved to your account.</p>
             </form>
+
+            {projectPlan && (
+              <section className="bg-white border border-[#E5E7EB] rounded-sm p-5 space-y-3" data-testid="ai-project-plan">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="font-semibold text-sm">Implementation plan</h2>
+                  <button type="button" onClick={() => setProjectPlan(null)} className="text-xs text-[#00509E] hover:underline">Dismiss</button>
+                </div>
+                <p className="text-sm text-gray-700">{projectPlan.summary}</p>
+                <ol className="space-y-3 list-decimal pl-5">
+                  {projectPlan.steps.map((step) => (
+                    <li key={step.id} className="text-sm">
+                      <div className="font-medium">{step.title}</div>
+                      <p className="text-xs text-gray-600 mt-1">{step.description}</p>
+                      {step.files?.length > 0 && <p className="text-xs text-gray-500 mt-1">Files: {step.files.join(", ")}</p>}
+                      {step.validation && <p className="text-xs text-gray-500 mt-1">Check: {step.validation}</p>}
+                    </li>
+                  ))}
+                </ol>
+                {projectPlan.risks?.length > 0 && <div className="text-xs text-amber-800 bg-amber-50 p-3 rounded"><strong>Things to review:</strong> {projectPlan.risks.join(" ")}</div>}
+                <p className="text-xs text-gray-500">Planning only. No code has been executed or deployed.</p>
+              </section>
+            )}
 
             {project?.project_type === "multi_file" && (
               <section className="bg-white border border-[#E5E7EB] rounded-sm p-5 space-y-3">
