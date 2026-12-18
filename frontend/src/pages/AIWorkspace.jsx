@@ -173,6 +173,8 @@ export default function AIWorkspace() {
   const [sandboxEnabled, setSandboxEnabled] = useState(false);
   const [sandboxRunning, setSandboxRunning] = useState(false);
   const [sandboxResult, setSandboxResult] = useState(null);
+  const [livePreviewUrl, setLivePreviewUrl] = useState("");
+  const [livePreviewLoading, setLivePreviewLoading] = useState(false);
 
   const previewDocument = useMemo(() => makeStaticPreview(files), [files]);
   const previewBlocker = useMemo(() => getStaticPreviewBlocker(files), [files]);
@@ -220,6 +222,7 @@ export default function AIWorkspace() {
     setProject(null);
     setFiles({});
     setSandboxResult(null);
+    setLivePreviewUrl("");
     try {
       if (mode === "multi_file") {
         const { data } = await api.post("/ai/agent/generate", { prompt: prompt.trim(), title: title.trim() || undefined });
@@ -244,6 +247,7 @@ export default function AIWorkspace() {
   const openProject = async (id, projectType = "html") => {
     setOpening(true);
     setSandboxResult(null);
+    setLivePreviewUrl("");
     try {
       if (projectType === "multi_file") {
         const { data } = await api.get(`/ai/projects/${id}/files`);
@@ -377,6 +381,19 @@ export default function AIWorkspace() {
     } catch (error) {
       toast.error(formatApiErrorDetail(error.response?.data?.detail) || "Isolated checks could not run.");
     } finally { setSandboxRunning(false); }
+  };
+
+  const createLivePreview = async () => {
+    if (!project?.id || project.project_type !== "multi_file") return;
+    setLivePreviewLoading(true);
+    setLivePreviewUrl("");
+    try {
+      const { data } = await api.post(`/ai/projects/${project.id}/preview`);
+      setLivePreviewUrl(data.preview_url || "");
+      toast.success("Live preview is ready. It will expire automatically.");
+    } catch (error) {
+      toast.error(formatApiErrorDetail(error.response?.data?.detail) || "Could not start the live preview.");
+    } finally { setLivePreviewLoading(false); }
   };
 
   const repairProject = async () => {
@@ -607,6 +624,7 @@ export default function AIWorkspace() {
               <div className="flex flex-wrap items-center gap-2">
                 {project && !showCode && <><button type="button" onClick={() => setPreviewWidth("100%")} aria-label="Desktop preview" title="Desktop" className="zx-btn-outline text-xs"><Monitor size={14} /></button><button type="button" onClick={() => setPreviewWidth("768px")} aria-label="Tablet preview" title="Tablet" className="zx-btn-outline text-xs"><Tablet size={14} /></button><button type="button" onClick={() => setPreviewWidth("390px")} aria-label="Mobile preview" title="Mobile" className="zx-btn-outline text-xs"><Smartphone size={14} /></button><button type="button" onClick={() => setPreviewVersion((value) => value + 1)} aria-label="Refresh preview" title="Refresh preview" className="zx-btn-outline text-xs"><RefreshCw size={14} /></button></>}
                 {project?.project_type === "multi_file" && <button onClick={() => setShowCode(!showCode)} className="zx-btn-outline text-xs flex items-center gap-1"><Code2 size={14} /> {showCode ? "Preview" : "Edit files"}</button>}
+                {project?.project_type === "multi_file" && <button type="button" onClick={createLivePreview} disabled={livePreviewLoading} className="zx-btn-primary text-xs flex items-center gap-1" data-testid="ai-live-preview-button"><Monitor size={14} /> {livePreviewLoading ? "Starting…" : "Run live preview"}</button>}
                 {project?.project_type === "html" && <button onClick={() => setShowCode(!showCode)} data-testid="ai-toggle-code" className="zx-btn-outline text-xs flex items-center gap-1"><Code2 size={14} /> {showCode ? "Preview" : "View code"}</button>}
                 {project && showCode && <button onClick={saveChanges} disabled={saving} data-testid="ai-save-html" className="zx-btn-primary text-xs flex items-center gap-1"><Save size={14} /> {saving ? "Saving…" : "Save changes"}</button>}
                 {project && <button onClick={downloadProject} data-testid="ai-download-html" className="zx-btn-primary text-xs flex items-center gap-1"><Download size={14} /> {project.project_type === "multi_file" ? "Download ZIP" : "Download HTML"}</button>}
@@ -638,7 +656,7 @@ export default function AIWorkspace() {
                       <p className="text-sm text-gray-600 max-w-xl">{previewBlocker}</p>
                       <button type="button" onClick={() => setShowCode(true)} className="mt-4 zx-btn-primary text-sm">Open project files</button>
                     </div>
-                  ) : previewDocument ? <div className="w-full overflow-auto bg-[#F1F3F5] p-2 md:p-4"><iframe key={previewVersion} title={project.title || "Generated project preview"} data-testid="ai-preview-frame" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={previewDocument} style={{ width: previewWidth, maxWidth: "100%", minHeight: "620px", margin: "0 auto", display: "block" }} className="border border-[#D1D5DB] bg-white shadow-sm" /></div> :
+                  ) : livePreviewUrl ? <div className="w-full space-y-2 p-2 md:p-4"><p className="text-xs text-gray-600">Running in an isolated Daytona sandbox. The signed preview link expires after one hour; the sandbox is scheduled for automatic deletion after 30 minutes.</p><iframe key={livePreviewUrl} title={project.title || "ZEROAXIS live preview"} data-testid="ai-live-preview-frame" sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer" src={livePreviewUrl} style={{ width: "100%", minHeight: "620px", display: "block" }} className="border border-[#D1D5DB] bg-white shadow-sm" /><a href={livePreviewUrl} target="_blank" rel="noreferrer" className="text-sm text-[#00509E] underline">Open preview in a new tab</a></div> : previewDocument ? <div className="w-full overflow-auto bg-[#F1F3F5] p-2 md:p-4"><iframe key={previewVersion} title={project.title || "Generated project preview"} data-testid="ai-preview-frame" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={previewDocument} style={{ width: previewWidth, maxWidth: "100%", minHeight: "620px", margin: "0 auto", display: "block" }} className="border border-[#D1D5DB] bg-white shadow-sm" /></div> :
                     <div className="min-h-[560px] p-8 flex flex-col items-center justify-center text-center"><Code2 size={28} className="text-[#00509E] mb-3" /><h3 className="font-semibold mb-2">Preview could not be prepared</h3><p className="text-sm text-gray-500">Open Edit files to inspect the generated source. You can still save and download the project.</p></div>
                 ) : showCode ? <textarea data-testid="ai-generated-code" aria-label="Edit generated HTML" spellCheck={false} value={editedHtml} onChange={(event) => setEditedHtml(event.target.value)} className="w-full min-h-[700px] p-5 text-xs leading-relaxed overflow-auto bg-[#0A1128] text-gray-100 font-mono resize-y border-0 focus:outline-none" />
                   : <div className="w-full overflow-auto bg-[#F1F3F5] p-2 md:p-4"><iframe key={previewVersion} title={project.title || "Generated website preview"} data-testid="ai-preview-frame" sandbox="" referrerPolicy="no-referrer" srcDoc={editedHtml || project.html} style={{ width: previewWidth, maxWidth: "100%", minHeight: "620px", margin: "0 auto", display: "block" }} className="border border-[#D1D5DB] bg-white shadow-sm" /></div>
