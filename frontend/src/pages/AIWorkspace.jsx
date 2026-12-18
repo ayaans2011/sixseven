@@ -73,6 +73,7 @@ export default function AIWorkspace() {
   const [projectPlan, setProjectPlan] = useState(null);
   const [previewVersion, setPreviewVersion] = useState(0);
   const [previewWidth, setPreviewWidth] = useState("100%");
+  const [newFilePath, setNewFilePath] = useState("");
 
   const previewDocument = useMemo(() => makeStaticPreview(files), [files]);
 
@@ -221,6 +222,39 @@ export default function AIWorkspace() {
   };
 
   const updateActiveFile = (value) => setFiles((current) => ({ ...current, [activeFile]: value }));
+  const addProjectFile = () => {
+    const path = newFilePath.trim().replace(/\\\\/g, "/");
+    const parts = path.split("/");
+    const allowed = /\\.(html|css|js|jsx|ts|tsx|json|md|svg|txt|py|toml|ya?ml|xml|ini|cfg|go|java|kt|swift|rs|c|h|cpp|hpp|cs|php|rb|sql|mod|gradle|properties)$/i;
+    if (!path || path.startsWith("/") || /^[A-Za-z]:/.test(path) || parts.some((part) => !part || part === "." || part === "..") || !allowed.test(path)) {
+      toast.error("Enter a safe relative file path with a supported extension.");
+      return;
+    }
+    if (Object.prototype.hasOwnProperty.call(files, path)) {
+      toast.error("That file already exists.");
+      return;
+    }
+    if (Object.keys(files).length >= 30) {
+      toast.error("A project can contain up to 30 files.");
+      return;
+    }
+    setFiles((current) => ({ ...current, [path]: "" }));
+    setActiveFile(path);
+    setNewFilePath("");
+  };
+
+  const removeActiveFile = () => {
+    if (!activeFile) return;
+    if (activeFile === "index.html" || activeFile.endsWith("/index.html")) {
+      toast.error("Keep the HTML entry file so the project remains previewable.");
+      return;
+    }
+    const remainingFiles = { ...files };
+    delete remainingFiles[activeFile];
+    setFiles(remainingFiles);
+    setActiveFile(Object.keys(remainingFiles).sort()[0] || "");
+  };
+
 
   const repairProject = async () => {
     if (!project?.id || project.project_type !== "multi_file" || errorMessage.trim().length < 5 || repairInstruction.trim().length < 10) {
@@ -367,10 +401,14 @@ export default function AIWorkspace() {
                     <div className="grid grid-cols-1 md:grid-cols-[230px_minmax(0,1fr)] min-h-[650px]">
                       <div className="border-r border-[#E5E7EB] p-3 bg-[#F8F9FA]">
                         <div className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Project files ({Object.keys(files).length})</div>
+                        <div className="flex gap-1 mb-3">
+                          <input aria-label="New file path" value={newFilePath} onChange={(event) => setNewFilePath(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addProjectFile(); } }} placeholder="src/new-file.js" className="min-w-0 flex-1 border border-[#D1D5DB] rounded px-2 py-2 text-xs" />
+                          <button type="button" onClick={addProjectFile} className="px-2 py-1 rounded bg-[#00509E] text-white text-xs font-semibold" title="Add file">Add</button>
+                        </div>
                         <div className="space-y-1">{Object.keys(files).sort().map((name) => <button key={name} onClick={() => setActiveFile(name)} className={`w-full text-left px-2 py-2 rounded text-xs flex items-center gap-2 break-all ${activeFile === name ? "bg-blue-100 text-blue-900" : "hover:bg-white"}`}><FileCode2 size={14} className="shrink-0" />{name}</button>)}</div>
                       </div>
                       <div className="min-w-0">
-                        <div className="px-4 py-2 border-b border-[#E5E7EB] text-xs text-gray-500 font-mono">{activeFile || "Select a file"}</div>
+                        <div className="px-4 py-2 border-b border-[#E5E7EB] text-xs text-gray-500 font-mono flex items-center justify-between gap-2"><span className="truncate">{activeFile || "Select a file"}</span>{activeFile && <button type="button" onClick={removeActiveFile} className="text-red-600 hover:underline shrink-0">Delete file</button>}</div>
                         <textarea aria-label="Edit project file" spellCheck={false} value={files[activeFile] || ""} onChange={(event) => updateActiveFile(event.target.value)} disabled={!activeFile} className="w-full min-h-[610px] p-4 text-xs leading-relaxed bg-[#0A1128] text-gray-100 font-mono resize-y border-0 focus:outline-none" />
                       </div>
                     </div>
