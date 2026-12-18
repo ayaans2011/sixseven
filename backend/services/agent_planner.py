@@ -7,6 +7,8 @@ from typing import Any
 import requests
 from fastapi import HTTPException
 
+from services.ai_agent import resolve_provider_model
+
 MAX_PLAN_STEPS = 12
 
 
@@ -60,12 +62,21 @@ def validate_agent_plan(raw: str) -> dict[str, Any]:
 
 
 def create_agent_plan(prompt: str) -> dict[str, Any]:
+    """Create a structured plan using the same configured provider as code generation."""
     provider = os.environ.get("AI_PROVIDER", "gemini").strip().lower()
     model = os.environ.get("AI_MODEL", "").strip()
-    api_key = os.environ.get("GROQ_API_KEY", "").strip() if provider == "groq" else os.environ.get("AI_API_KEY", "").strip()
+    if provider == "aicredits":
+        model = resolve_provider_model(provider, model)
+
+    key_names = {
+        "groq": "GROQ_API_KEY",
+        "aicredits": "AICREDITS_API_KEY",
+    }
+    key_name = key_names.get(provider, "AI_API_KEY")
+    api_key = os.environ.get(key_name, "").strip()
     if not api_key:
-        key_name = "GROQ_API_KEY" if provider == "groq" else "AI_API_KEY"
         raise HTTPException(status_code=503, detail=f"AI planning is not configured. Add {key_name} to the backend environment.")
+
     system = (
         "You are the technical planning agent for ZEROAXIS AI. Break the user's application request into a practical, "
         "ordered implementation plan. Do not write code and do not claim to have executed anything. "
@@ -89,10 +100,13 @@ def create_agent_plan(prompt: str) -> dict[str, Any]:
                 },
                 timeout=(10, 75),
             )
-        elif provider in {"groq", "openai", "openai-compatible"}:
+        elif provider in {"groq", "aicredits", "openai", "openai-compatible"}:
             if provider == "groq":
                 base_url = "https://api.groq.com/openai/v1"
                 model = model or "openai/gpt-oss-120b"
+            elif provider == "aicredits":
+                base_url = "https://api.aicredits.in/v1"
+                model = model or "qwen/qwen3-coder"
             else:
                 base_url = os.environ.get("AI_API_BASE_URL", "https://api.openai.com/v1").rstrip("/")
                 model = model or "gpt-4o-mini"
@@ -111,6 +125,14 @@ def create_agent_plan(prompt: str) -> dict[str, Any]:
         else:
             raise HTTPException(status_code=500, detail="Unsupported AI_PROVIDER.")
         if response.status_code >= 400:
+            if provider == "aicredits" and response.status_code == 401:
+                raise HTTPException(status_code=503, detail="AICredits rejected the API key. Check AICREDITS_API_KEY in the backend environment.")
+            if provider == "aicredits" and response.status_code == 402:
+                raise HTTPException(status_code=402, detail="AICredits balance or API-key budget is exhausted.")
+            if provider == "aicredits" and response.status_code == 404:
+                raise HTTPException(status_code=503, detail=f"AICredits model '{model}' is unavailable. Check AICREDITS_MODEL against /v1/models.")
+            if response.status_code == 429:
+                raise HTTPException(status_code=429, detail="The AI provider is rate-limited. Wait before requesting another plan.")
             raise HTTPException(status_code=502, detail="The AI provider could not create a project plan.")
         payload = response.json()
         if provider == "gemini":
