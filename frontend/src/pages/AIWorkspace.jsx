@@ -12,7 +12,7 @@ function makeStaticPreview(files) {
   const baseDir = entryPath.includes("/") ? entryPath.slice(0, entryPath.lastIndexOf("/") + 1) : "";
   const normalise = (path) => {
     const parts = [];
-    path.replace(/\\\\/g, "/").split("/").forEach((part) => {
+    path.replace(/\\/g, "/").split("/").forEach((part) => {
       if (!part || part === ".") return;
       if (part === "..") parts.pop(); else parts.push(part);
     });
@@ -20,7 +20,7 @@ function makeStaticPreview(files) {
   };
   const findLocalFile = (reference) => {
     const clean = (reference || "").split(/[?#]/)[0].replace(/^\.\//, "");
-    if (!clean || /^(?:[a-z]+:|\\/\\/|data:|#)/i.test(clean)) return null;
+    if (!clean || /^(?:[a-z]+:|\/\/|data:|#)/i.test(clean)) return null;
     for (const candidate of [normalise(baseDir + clean), normalise(clean)]) {
       const match = entries.find(([name]) => normalise(name) === candidate);
       if (match) return match[1];
@@ -29,7 +29,7 @@ function makeStaticPreview(files) {
   };
   let html = entryHtml;
   const linkedStyles = [];
-  html = html.replace(/<link\\b([^>]*?)href=[\"']([^\"']+)[\"']([^>]*)>/gi, (tag, before, href, after) => {
+  html = html.replace(/<link\b([^>]*?)href=[\"']([^\"']+)[\"']([^>]*)>/gi, (tag, before, href, after) => {
     if (!/rel=[\"']?stylesheet/i.test(before + after)) return tag;
     const css = findLocalFile(href);
     if (css == null) return "";
@@ -37,15 +37,15 @@ function makeStaticPreview(files) {
   });
   const allStyles = linkedStyles.length ? linkedStyles : entries.filter(([name]) => name.endsWith(".css")).map(([, value]) => value);
   const policy = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data: blob:; font-src data:; connect-src \'none\'; frame-src \'none\'; object-src \'none\'; form-action \'none\'; base-uri \'none\'">';
-  const styleTag = allStyles.length ? "<style>" + allStyles.join("\\n").replace(/<\\/style/gi, "<\\\\/style") + "</style>" : "";
-  if (/<head\\b[^>]*>/i.test(html)) html = html.replace(/<head\\b[^>]*>/i, (head) => head + policy + styleTag);
+  const styleTag = allStyles.length ? "<style>" + allStyles.join("\n").replace(/<\/style/gi, "<\\/style") + "</style>" : "";
+  if (/<head\b[^>]*>/i.test(html)) html = html.replace(/<head\b[^>]*>/i, (head) => head + policy + styleTag);
   else html = "<head>" + policy + styleTag + "</head>" + html;
-  html = html.replace(/<script\\b([^>]*?)src=[\"']([^\"']+)[\"']([^>]*)>\\s*<\\/script>/gi, (tag, before, src, after) => {
+  html = html.replace(/<script\b([^>]*?)src=[\"']([^\"']+)[\"']([^>]*)>\s*<\/script>/gi, (tag, before, src, after) => {
     const code = findLocalFile(src);
     if (code == null || /type=[\"']module[\"']/i.test(before + after)) return "";
-    return "<script>" + code.replace(/<\\/script/gi, "<\\\\/script") + "</script>";
+    return "<script>" + code.replace(/<\/script/gi, "<\\/script") + "</script>";
   });
-  html = html.replace(/<script\\b[^>]*src=[\"']https?:[^>]+>\\s*<\\/script>/gi, "");
+  html = html.replace(/<script\b[^>]*src=[\"']https?:[^>]+>\s*<\/script>/gi, "");
   return html;
 }
 
