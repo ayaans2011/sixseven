@@ -468,9 +468,9 @@ async def repair_agent_project(project_id: str, data: AgentRepairIn, user: dict 
         "Repair this existing project while preserving its architecture and unrelated features. "
         "Return the complete corrected file map, including unchanged files needed by the project. "
         "Original request: " + str(project.get("prompt", ""))[:4000] +
-        "\\nUser repair instruction: " + data.instruction.strip() +
-        "\\nBuild or runtime error: " + data.error_message.strip() +
-        "\\nCurrent project files JSON: " + json.dumps({"files": existing_files}, ensure_ascii=False)[:MAX_PROJECT_CHARS]
+        "\nUser repair instruction: " + data.instruction.strip() +
+        "\nBuild or runtime error: " + data.error_message.strip() +
+        "\nCurrent project files JSON: " + json.dumps({"files": existing_files}, ensure_ascii=False)[:MAX_PROJECT_CHARS]
     )
     repaired_files = await asyncio.to_thread(generate_project_files, repair_prompt)
     result = await db.ai_projects.update_one(
