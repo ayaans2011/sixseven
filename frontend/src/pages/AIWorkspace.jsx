@@ -93,7 +93,7 @@ export function analyzeProjectFiles(files) {
     ];
     for (const ref of refs) {
       if (/^(?:[a-z]+:|\/\/|data:|#)/i.test(ref)) {
-        findings.push({ severity: "warning", title: "External asset not included", detail: \`Preview isolation may block external asset: \${ref}\` });
+        findings.push({ severity: "warning", title: "External asset not included", detail: `Preview isolation may block external asset: ${ref}` });
         continue;
       }
       const clean = ref.split(/[?#]/)[0].replace(/^\.\//, "");
@@ -104,7 +104,7 @@ export function analyzeProjectFiles(files) {
       });
       const resolved = parts.join("/");
       if (!names.has(resolved) && !names.has(clean)) {
-        findings.push({ severity: "error", title: "Missing local asset", detail: \`The HTML references "\${ref}", but that file is not in the project.\` });
+        findings.push({ severity: "error", title: "Missing local asset", detail: `The HTML references "${ref}", but that file is not in the project.` });
       }
     }
     if (/<script\b[^>]*type=["']module["']/i.test(html)) {
@@ -115,7 +115,7 @@ export function analyzeProjectFiles(files) {
     }
   }
   for (const [name, content] of entries) {
-    if (!String(content || "").trim()) findings.push({ severity: "warning", title: "Empty project file", detail: \`\${name} is empty.\` });
+    if (!String(content || "").trim()) findings.push({ severity: "warning", title: "Empty project file", detail: `${name} is empty.` });
   }
   if (!findings.length) findings.push({ severity: "good", title: "Basic source checks passed", detail: "An HTML entry page was found and no missing local assets or obvious preview blockers were detected." });
   return {
