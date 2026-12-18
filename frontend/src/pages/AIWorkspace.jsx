@@ -282,8 +282,9 @@ export default function AIWorkspace() {
               updateAgentStep("Running isolated checks", "warning", "Repair saved; verification is still required.");
             }
           } catch (checkError) {
-            updateAgentStep("Running isolated checks", "failed", formatApiErrorDetail(checkError.response?.data?.detail) || "The isolated check or repair request could not complete.");
-            updateAgentStep("Repairing detected issues", "skipped", "No verified repair was saved.");
+            const detail = formatApiErrorDetail(checkError.response?.data?.detail) || "The isolated check or repair request could not complete.";
+            updateAgentStep("Running isolated checks", "failed", detail);
+            updateAgentStep("Repairing detected issues", "failed", "The automatic repair could not be completed or saved.");
           }
         } else {
           updateAgentStep("Running isolated checks", "skipped", "Isolated checks are not enabled on this server.");
