@@ -181,8 +181,12 @@ def test_daytona_preview_starts_conventional_fastapi_backend(monkeypatch):
     commands = [command for command, _ in sandbox.commands]
     assert any("pip install" in command and "backend/requirements.txt" in command for command in commands)
     assert any("uvicorn backend.main:app" in command and "--port 8000" in command for command in commands)
+    assert any("--port 4174" in command for command, _ in sandbox.commands)
+    assert any("zeroaxis_preview_gateway.py" in command for command, _ in sandbox.commands)
+    assert any(path == daytona_preview.GATEWAY_SCRIPT_PATH for path, _ in sandbox.writes)
     assert result["backend_status"] == "running"
-    assert result["backend_url"] == "https://preview.example.test/signed"
+    assert result["api_proxy_status"] == "enabled"
+    assert result["backend_url"] is None
 
 
 def test_daytona_preview_does_not_start_backend_without_requirements(monkeypatch):
@@ -196,6 +200,7 @@ def test_daytona_preview_does_not_start_backend_without_requirements(monkeypatch
     )
 
     assert result["backend_status"] == "not_detected"
+    assert result["api_proxy_status"] == "not_needed"
     assert result["backend_url"] is None
     assert not any("uvicorn" in command for command, _ in sandbox.commands)
 
@@ -203,6 +208,14 @@ def test_daytona_preview_does_not_start_backend_without_requirements(monkeypatch
 def test_backend_requirements_reject_remote_and_pip_options():
     with pytest.raises(daytona_preview.DaytonaPreviewError, match="package names"):
         daytona_preview._validate_backend_requirements("-e git+https://example.test/repo.git")
+
+
+def test_api_proxy_gateway_script_is_valid_and_restricts_targets():
+    compile(daytona_preview.API_PROXY_GATEWAY_SCRIPT, "<preview-gateway>", "exec")
+    assert 'parsed.path == "/api" or parsed.path.startswith("/api/")' in daytona_preview.API_PROXY_GATEWAY_SCRIPT
+    assert 'HTTPConnection("127.0.0.1", port' in daytona_preview.API_PROXY_GATEWAY_SCRIPT
+    assert "urlsplit(self.path)" in daytona_preview.API_PROXY_GATEWAY_SCRIPT
+    assert "MAX_REQUEST_BYTES" in daytona_preview.API_PROXY_GATEWAY_SCRIPT
 
 
 def test_api_proxy_gateway_script_is_valid_and_restricts_targets():
