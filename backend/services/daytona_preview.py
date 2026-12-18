@@ -14,8 +14,8 @@ from typing import Any
 PREVIEW_ROOT = "/workspace/zeroaxis"
 PREVIEW_PORT = 4173
 PREVIEW_LIFETIME_SECONDS = 1800
-MAX_PREVIEW_FILES = 31
-MAX_PREVIEW_BYTES = 1_000_000
+MAX_PREVIEW_FILES = 51
+MAX_PREVIEW_BYTES = 2_000_000
 
 
 class DaytonaNotConfigured(RuntimeError):
