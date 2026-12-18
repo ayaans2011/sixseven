@@ -23,11 +23,17 @@ class FakeSandbox:
         return SimpleNamespace(exit_code=0, stderr="", output="")
 
 
+class FakeClient:
+    def __init__(self, sandbox):
+        self.v2 = SimpleNamespace(get=lambda sandbox_id: sandbox)
+    def __enter__(self):
+        return self
+    def __exit__(self, *_args):
+        return False
+
+
 def install_sdk(monkeypatch, sandbox):
-    client = SimpleNamespace(v2=SimpleNamespace(get=lambda sandbox_id: sandbox))
-    client.__enter__ = lambda self: self
-    client.__exit__ = lambda self, *args: False
-    monkeypatch.setitem(sys.modules, "daytona", SimpleNamespace(Daytona=lambda: client))
+    monkeypatch.setitem(sys.modules, "daytona", SimpleNamespace(Daytona=lambda: FakeClient(sandbox)))
 
 
 def test_browser_test_requires_key(monkeypatch):
@@ -36,7 +42,7 @@ def test_browser_test_requires_key(monkeypatch):
         daytona_browser.run_daytona_browser_tests("sandbox-1")
 
 
-def test_browser_test_runs_in_existing_sandbox_and_bounds_screenshot(monkeypatch):
+def test_browser_test_runs_in_existing_sandbox(monkeypatch):
     monkeypatch.setenv("DAYTONA_API_KEY", "test-key")
     sandbox = FakeSandbox()
     install_sdk(monkeypatch, sandbox)
