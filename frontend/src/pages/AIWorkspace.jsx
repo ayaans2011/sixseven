@@ -38,8 +38,8 @@ export function makeStaticPreview(files) {
   const allStyles = linkedStyles.length ? linkedStyles : entries.filter(([name]) => name.endsWith(".css")).map(([, value]) => value);
   const policy = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data: blob:; font-src data:; connect-src \'none\'; frame-src \'none\'; object-src \'none\'; form-action \'none\'; base-uri https://zeroaxis-preview.invalid">';
   const styleTag = allStyles.length ? "<style>" + allStyles.join("\n").replace(/<\/style/gi, "<\\/style") + "</style>" : "";
-  if (/<head\b[^>]*>/i.test(html)) html = html.replace(/<head\b[^>]*>/i, (head) => head + policy + styleTag);
-  else html = "<head>" + policy + styleTag + "</head>" + html;
+  if (/<head\b[^>]*>/i.test(html)) html = html.replace(/<head\b[^>]*>/i, (head) => head + policy + PREVIEW_BASE + styleTag);
+  else html = "<head>" + policy + PREVIEW_BASE + styleTag + "</head>" + html;
   html = html.replace(/<script\b([^>]*?)src=[\"']([^\"']+)[\"']([^>]*)>\s*<\/script>/gi, (tag, before, src, after) => {
     const code = findLocalFile(src);
     if (code == null || /type=[\"']module[\"']/i.test(before + after)) return "";
