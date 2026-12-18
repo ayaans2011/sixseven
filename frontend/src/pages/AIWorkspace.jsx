@@ -184,6 +184,7 @@ export default function AIWorkspace() {
       });
       setFiles(data.files || {});
       setActiveFile(Object.keys(data.files || {})[0] || "");
+      setShowCode(true);
       setErrorMessage("");
       toast.success("AI repair proposal generated. Review the files and save when ready.");
     } catch (error) {
