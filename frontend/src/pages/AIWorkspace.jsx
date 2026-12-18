@@ -74,6 +74,8 @@ export default function AIWorkspace() {
   const [previewVersion, setPreviewVersion] = useState(0);
   const [previewWidth, setPreviewWidth] = useState("100%");
   const [newFilePath, setNewFilePath] = useState("");
+  const [visualInspecting, setVisualInspecting] = useState(false);
+  const [visualReport, setVisualReport] = useState(null);
 
   const previewDocument = useMemo(() => makeStaticPreview(files), [files]);
 
@@ -277,6 +279,43 @@ export default function AIWorkspace() {
     } finally { setRepairing(false); }
   };
 
+  const inspectScreenshot = (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || !project?.id || project.project_type !== "multi_file") return;
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > 4 * 1024 * 1024) {
+      toast.error("Choose a PNG, JPEG or WebP screenshot smaller than 4 MB.");
+      return;
+    }
+    const viewport = previewWidth === "100%" ? "desktop" : previewWidth === "768px" ? "tablet" : "mobile";
+    const reader = new FileReader();
+    reader.onerror = () => toast.error("Could not read the screenshot file.");
+    reader.onload = async () => {
+      const dataUrl = String(reader.result || "");
+      const screenshot_base64 = dataUrl.split(",")[1];
+      if (!screenshot_base64) {
+        toast.error("The screenshot could not be encoded.");
+        return;
+      }
+      setVisualInspecting(true);
+      setVisualReport(null);
+      try {
+        const { data } = await api.post(`/ai/projects/${project.id}/visual-inspect`, {
+          screenshot_base64,
+          mime_type: file.type,
+          viewport,
+        });
+        setVisualReport(data.report);
+        toast.success("Visual inspection completed.");
+      } catch (error) {
+        toast.error(formatApiErrorDetail(error.response?.data?.detail) || "Visual inspection failed.");
+      } finally {
+        setVisualInspecting(false);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
   return (
     <div className="min-h-screen bg-[#F8F9FA] text-[#0A1128]">
       <header className="h-16 bg-white border-b border-[#E5E7EB]">
@@ -344,6 +383,35 @@ export default function AIWorkspace() {
                 </ol>
                 {projectPlan.risks?.length > 0 && <div className="text-xs text-amber-800 bg-amber-50 p-3 rounded"><strong>Things to review:</strong> {projectPlan.risks.join(" ")}</div>}
                 <p className="text-xs text-gray-500">Planning only. No code has been executed or deployed.</p>
+              </section>
+            )}
+
+            {project?.project_type === "multi_file" && (
+              <section className="bg-white border border-[#E5E7EB] rounded-sm p-5 space-y-3" data-testid="ai-visual-inspector">
+                <h2 className="font-semibold text-sm flex items-center gap-2"><Sparkles size={16} className="text-[#00509E]" /> Visual quality inspector</h2>
+                <p className="text-xs text-gray-500">Take a screenshot of the current preview at the selected desktop, tablet or mobile width, then upload it. Gemini will review visible design issues and suggest fixes. Screenshot analysis is not an automatic browser test.</p>
+                <input type="file" accept="image/png,image/jpeg,image/webp" onChange={inspectScreenshot} disabled={visualInspecting} aria-label="Upload preview screenshot" className="w-full text-xs file:mr-3 file:rounded-sm file:border-0 file:bg-blue-50 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-[#00509E] hover:file:bg-blue-100" />
+                {visualInspecting && <p className="text-xs text-[#00509E]">Analyzing screenshot…</p>}
+                {visualReport && (
+                  <div className="space-y-3 border-t border-[#E5E7EB] pt-3" aria-live="polite">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-sm font-semibold">Visual quality estimate</span>
+                      <span className="text-lg font-bold tabular-nums">{visualReport.score}/100</span>
+                    </div>
+                    <p className="text-xs text-gray-700">{visualReport.summary}</p>
+                    {visualReport.findings?.map((finding, index) => (
+                      <div key={index} className="border border-[#E5E7EB] rounded-sm p-3 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold">{finding.title}</span>
+                          <span className={`text-[10px] uppercase font-semibold ${finding.severity === "high" ? "text-red-700" : finding.severity === "good" ? "text-green-700" : "text-amber-700"}`}>{finding.severity}</span>
+                        </div>
+                        <p className="text-xs text-gray-600">{finding.detail}</p>
+                        <p className="text-xs text-[#00509E]">Suggestion: {finding.recommendation}</p>
+                      </div>
+                    ))}
+                    <p className="text-[11px] text-gray-500">{visualReport.limitations}</p>
+                  </div>
+                )}
               </section>
             )}
 
