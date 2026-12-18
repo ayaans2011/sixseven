@@ -231,7 +231,13 @@ async def topup_status(provider_order_id: str, user: dict = Depends(get_current_
     provider = await _zap_post("/order-status", {"zap_key": _zap_key(), "order_id": provider_order_id})
     if str(provider.get("status") or "").strip().lower() != "success":
         state = str(provider.get("status") or "pending").strip().lower()
-        return {"status": "failed" if state == "failed" else "pending"}
+        if state == "failed":
+            await db.ai_credit_topups.update_one(
+                {"_id": topup["_id"], "user_id": user["id"], "status": "pending"},
+                {"$set": {"status": "failed", "updated_at": _now()}},
+            )
+            return {"status": "failed"}
+        return {"status": "pending"}
     if str(provider.get("order_id") or "").strip() != provider_order_id:
         raise HTTPException(status_code=409, detail="Payment reference mismatch.")
     try:
