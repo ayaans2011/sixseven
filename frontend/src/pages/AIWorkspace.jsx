@@ -1,19 +1,51 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowLeft, ArrowUpRight, Code2, Download, FolderOpen, Loader2, Monitor, Save, Sparkles, FileCode2 } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Code2, Download, FolderOpen, Loader2, Monitor, Save, Sparkles, FileCode2, RefreshCw, Smartphone, Tablet } from "lucide-react";
 import { toast } from "sonner";
 import api, { formatApiErrorDetail } from "@/lib/api";
 
 function makeStaticPreview(files) {
-  const entry = files["index.html"] || Object.entries(files).find(([name]) => name.endsWith("/index.html"))?.[1] || "";
+  const entries = Object.entries(files || {});
+  const entry = entries.find(([name]) => name === "index.html") || entries.find(([name]) => name.endsWith("/index.html"));
   if (!entry) return "";
-  const styles = Object.entries(files).filter(([name]) => name.endsWith(".css")).map(([, value]) => value).join("\n");
-  const scripts = Object.entries(files).filter(([name]) => name.endsWith(".js")).map(([, value]) => value).join("\n");
-  let html = entry;
+  const [entryPath, entryHtml] = entry;
+  const baseDir = entryPath.includes("/") ? entryPath.slice(0, entryPath.lastIndexOf("/") + 1) : "";
+  const normalise = (path) => {
+    const parts = [];
+    path.replace(/\\\\/g, "/").split("/").forEach((part) => {
+      if (!part || part === ".") return;
+      if (part === "..") parts.pop(); else parts.push(part);
+    });
+    return parts.join("/");
+  };
+  const findLocalFile = (reference) => {
+    const clean = (reference || "").split(/[?#]/)[0].replace(/^\.\//, "");
+    if (!clean || /^(?:[a-z]+:|\\/\\/|data:|#)/i.test(clean)) return null;
+    for (const candidate of [normalise(baseDir + clean), normalise(clean)]) {
+      const match = entries.find(([name]) => normalise(name) === candidate);
+      if (match) return match[1];
+    }
+    return null;
+  };
+  let html = entryHtml;
+  const linkedStyles = [];
+  html = html.replace(/<link\\b([^>]*?)href=[\"']([^\"']+)[\"']([^>]*)>/gi, (tag, before, href, after) => {
+    if (!/rel=[\"']?stylesheet/i.test(before + after)) return tag;
+    const css = findLocalFile(href);
+    if (css == null) return "";
+    linkedStyles.push(css); return "";
+  });
+  const allStyles = linkedStyles.length ? linkedStyles : entries.filter(([name]) => name.endsWith(".css")).map(([, value]) => value);
   const policy = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data: blob:; font-src data:; connect-src \'none\'; frame-src \'none\'; object-src \'none\'; form-action \'none\'; base-uri \'none\'">';
-  if (/<head\b[^>]*>/i.test(html)) html = html.replace(/<head\b[^>]*>/i, (head) => head + policy + (styles ? "<style>" + styles + "</style>" : ""));
-  else html = "<head>" + policy + (styles ? "<style>" + styles + "</style>" : "") + "</head>" + html;
-  if (scripts) html = html.replace(/<\/body>/i, "<script>" + scripts.replace(/<\/script/gi, "<\\/script") + "</script></body>");
+  const styleTag = allStyles.length ? "<style>" + allStyles.join("\\n").replace(/<\\/style/gi, "<\\\\/style") + "</style>" : "";
+  if (/<head\\b[^>]*>/i.test(html)) html = html.replace(/<head\\b[^>]*>/i, (head) => head + policy + styleTag);
+  else html = "<head>" + policy + styleTag + "</head>" + html;
+  html = html.replace(/<script\\b([^>]*?)src=[\"']([^\"']+)[\"']([^>]*)>\\s*<\\/script>/gi, (tag, before, src, after) => {
+    const code = findLocalFile(src);
+    if (code == null || /type=[\"']module[\"']/i.test(before + after)) return "";
+    return "<script>" + code.replace(/<\\/script/gi, "<\\\\/script") + "</script>";
+  });
+  html = html.replace(/<script\\b[^>]*src=[\"']https?:[^>]+>\\s*<\\/script>/gi, "");
   return html;
 }
 
@@ -39,6 +71,8 @@ export default function AIWorkspace() {
   const [repairing, setRepairing] = useState(false);
   const [planning, setPlanning] = useState(false);
   const [projectPlan, setProjectPlan] = useState(null);
+  const [previewVersion, setPreviewVersion] = useState(0);
+  const [previewWidth, setPreviewWidth] = useState("100%");
 
   const previewDocument = useMemo(() => makeStaticPreview(files), [files]);
 
@@ -317,7 +351,8 @@ export default function AIWorkspace() {
           <section className="bg-white border border-[#E5E7EB] rounded-sm shadow-sm min-h-[620px]">
             <div className="min-h-14 px-4 md:px-5 py-2 border-b border-[#E5E7EB] flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2 text-sm font-semibold"><Monitor size={16} /> {project?.project_type === "multi_file" ? "Project preview" : "Website preview"}</div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {project && !showCode && <><button type="button" onClick={() => setPreviewWidth("100%")} aria-label="Desktop preview" title="Desktop" className="zx-btn-outline text-xs"><Monitor size={14} /></button><button type="button" onClick={() => setPreviewWidth("768px")} aria-label="Tablet preview" title="Tablet" className="zx-btn-outline text-xs"><Tablet size={14} /></button><button type="button" onClick={() => setPreviewWidth("390px")} aria-label="Mobile preview" title="Mobile" className="zx-btn-outline text-xs"><Smartphone size={14} /></button><button type="button" onClick={() => setPreviewVersion((value) => value + 1)} aria-label="Refresh preview" title="Refresh preview" className="zx-btn-outline text-xs"><RefreshCw size={14} /></button></>}
                 {project?.project_type === "multi_file" && <button onClick={() => setShowCode(!showCode)} className="zx-btn-outline text-xs flex items-center gap-1"><Code2 size={14} /> {showCode ? "Preview" : "Edit files"}</button>}
                 {project?.project_type === "html" && <button onClick={() => setShowCode(!showCode)} data-testid="ai-toggle-code" className="zx-btn-outline text-xs flex items-center gap-1"><Code2 size={14} /> {showCode ? "Preview" : "View code"}</button>}
                 {project && showCode && <button onClick={saveChanges} disabled={saving} data-testid="ai-save-html" className="zx-btn-primary text-xs flex items-center gap-1"><Save size={14} /> {saving ? "Saving…" : "Save changes"}</button>}
@@ -339,10 +374,10 @@ export default function AIWorkspace() {
                         <textarea aria-label="Edit project file" spellCheck={false} value={files[activeFile] || ""} onChange={(event) => updateActiveFile(event.target.value)} disabled={!activeFile} className="w-full min-h-[610px] p-4 text-xs leading-relaxed bg-[#0A1128] text-gray-100 font-mono resize-y border-0 focus:outline-none" />
                       </div>
                     </div>
-                  ) : previewDocument ? <iframe title={project.title || "Generated project preview"} data-testid="ai-preview-frame" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={previewDocument} className="w-full min-h-[620px] border-0 bg-white" /> :
+                  ) : previewDocument ? <div className="w-full overflow-auto bg-[#F1F3F5] p-2 md:p-4"><iframe key={previewVersion} title={project.title || "Generated project preview"} data-testid="ai-preview-frame" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={previewDocument} style={{ width: previewWidth, maxWidth: "100%", minHeight: "620px", margin: "0 auto", display: "block" }} className="border border-[#D1D5DB] bg-white shadow-sm" /></div> :
                     <div className="min-h-[560px] p-8 flex flex-col items-center justify-center text-center"><Code2 size={28} className="text-[#00509E] mb-3" /><h3 className="font-semibold mb-2">No HTML entry page found</h3><p className="text-sm text-gray-500">Open Edit files and add an index.html file to preview this project. Framework source files can still be edited and downloaded.</p></div>
                 ) : showCode ? <textarea data-testid="ai-generated-code" aria-label="Edit generated HTML" spellCheck={false} value={editedHtml} onChange={(event) => setEditedHtml(event.target.value)} className="w-full min-h-[700px] p-5 text-xs leading-relaxed overflow-auto bg-[#0A1128] text-gray-100 font-mono resize-y border-0 focus:outline-none" />
-                  : <iframe title={project.title || "Generated website preview"} data-testid="ai-preview-frame" sandbox="" referrerPolicy="no-referrer" srcDoc={editedHtml || project.html} className="w-full min-h-[560px] border-0 bg-white" />
+                  : <div className="w-full overflow-auto bg-[#F1F3F5] p-2 md:p-4"><iframe key={previewVersion} title={project.title || "Generated website preview"} data-testid="ai-preview-frame" sandbox="" referrerPolicy="no-referrer" srcDoc={editedHtml || project.html} style={{ width: previewWidth, maxWidth: "100%", minHeight: "620px", margin: "0 auto", display: "block" }} className="border border-[#D1D5DB] bg-white shadow-sm" /></div>
               ) : <div className="min-h-[560px] flex flex-col items-center justify-center text-center p-8"><div className="w-14 h-14 border border-[#E5E7EB] rounded-sm flex items-center justify-center mb-4 text-[#00509E]"><Code2 size={25} /></div><h3 className="font-semibold mb-2">Your project preview will appear here</h3><p className="text-sm text-gray-500 max-w-md">Choose Full project to generate multiple source files, edit them, preview a static HTML entry page, and download a ZIP archive.</p></div>}
           </section>
         </div>
