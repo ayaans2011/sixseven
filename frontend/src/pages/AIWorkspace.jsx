@@ -306,7 +306,7 @@ export default function AIWorkspace() {
       }
       await loadProjects();
     } catch (error) {
-      const message = formatApiErrorDetail(error.response?.data?.detail) || "Generation failed.";
+      const message = formatApiErrorDetail(error.response?.data?.detail) || error.message || "Generation failed.";
       updateAgentStep("Generating project files", "failed", message);
       setAgentConversation((current) => [...current, { role: "assistant", content: `I couldn't finish this request: ${message}` }]);
       toast.error(message);
