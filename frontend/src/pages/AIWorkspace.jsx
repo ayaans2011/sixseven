@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowLeft, ArrowUpRight, Code2, Download, FolderOpen, Loader2, Monitor, Save, Sparkles, FileCode2, RefreshCw, Smartphone, Tablet } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Code2, Download, FolderOpen, Loader2, Monitor, Save, Sparkles, FileCode2, RefreshCw, Smartphone, Tablet, Wallet, CreditCard } from "lucide-react";
 import { toast } from "sonner";
 import api, { formatApiErrorDetail } from "@/lib/api";
 
@@ -158,7 +158,11 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
   const [followupInstruction, setFollowupInstruction] = useState("");
   const [followupLoading, setFollowupLoading] = useState(false);
   const [opening, setOpening] = useState(false);
-  const [remaining, setRemaining] = useState(5);
+  const [remaining, setRemaining] = useState(null);
+  const [creditBalance, setCreditBalance] = useState(null);
+  const [paymentsEnabled, setPaymentsEnabled] = useState(false);
+  const [topupOrderId, setTopupOrderId] = useState("");
+  const [topupBusy, setTopupBusy] = useState(false);
   const [showCode, setShowCode] = useState(false);
   const [editedHtml, setEditedHtml] = useState("");
   const [files, setFiles] = useState({});
@@ -206,15 +210,48 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
 
   const loadProjects = async () => {
     try {
-      const [projectResponse, usageResponse] = await Promise.all([api.get("/ai/projects"), api.get("/ai/usage")]);
+      const [projectResponse, usageResponse, walletResponse] = await Promise.all([api.get("/ai/projects"), api.get("/ai/usage"), api.get("/ai/credits/wallet")]);
       setProjects(projectResponse.data);
       setRemaining(usageResponse.data.remaining);
       setRevisionsRemaining(usageResponse.data.revisions_remaining);
+      setCreditBalance(walletResponse.data.balance);
+      setPaymentsEnabled(Boolean(walletResponse.data.payments_enabled));
       try {
         const sandboxResponse = await api.get("/ai/agent/sandbox-status");
         setSandboxEnabled(Boolean(sandboxResponse.data.enabled));
       } catch { setSandboxEnabled(false); }
     } catch { /* Keep the workspace usable if history is unavailable. */ }
+  };
+
+  const startCreditTopup = async () => {
+    setTopupBusy(true);
+    try {
+      const { data } = await api.post("/ai/credits/topup/create");
+      setTopupOrderId(data.order_id);
+      window.open(data.payment_url, "_blank", "noopener,noreferrer");
+      toast.success("Checkout opened. Complete payment, then verify it here.");
+    } catch (error) {
+      toast.error(formatApiErrorDetail(error.response?.data?.detail) || "Could not start credit top-up.");
+    } finally { setTopupBusy(false); }
+  };
+
+  const verifyCreditTopup = async () => {
+    if (!topupOrderId) return;
+    setTopupBusy(true);
+    try {
+      const { data } = await api.get(`/ai/credits/topup/${encodeURIComponent(topupOrderId)}/status`);
+      if (data.status === "success") {
+        toast.success(`${data.credits_added} credits added to your wallet.`);
+        setTopupOrderId("");
+        await loadProjects();
+      } else if (data.status === "failed") {
+        toast.error("The payment was not completed.");
+      } else {
+        toast.info("Payment is still pending. Try verification again shortly.");
+      }
+    } catch (error) {
+      toast.error(formatApiErrorDetail(error.response?.data?.detail) || "Could not verify payment.");
+    } finally { setTopupBusy(false); }
   };
 
   useEffect(() => { loadProjects(); }, []);
@@ -780,7 +817,7 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
               <button type="submit" data-testid="ai-generate-button" disabled={loading || prompt.trim().length < (mode === "multi_file" ? 30 : 20)} className="w-full min-h-11 flex items-center justify-center gap-2 bg-[#00509E] hover:bg-[#003E7A] disabled:opacity-50 text-white text-sm font-semibold rounded-sm px-4 py-3">
                 {loading ? <><Loader2 size={16} className="animate-spin" /> Generating project…</> : <><Sparkles size={16} /> Generate {mode === "multi_file" ? "full project" : "website"} <ArrowUpRight size={16} /></>}
               </button>
-              {adminTesting ? <p className="text-xs text-emerald-700">Admin testing: ZEROAXIS daily generation and revision quotas are disabled. AI-provider credits and infrastructure usage limits still apply.</p> : <p className="text-xs text-gray-500">Daily limit: {remaining} generations remaining. Projects are saved to your account.</p>}
+              {adminTesting ? <p className="text-xs text-emerald-700">Admin testing: customer credit limits are bypassed for this admin account. External AI-provider and infrastructure limits still apply.</p> : <div className="rounded-sm border border-blue-100 bg-blue-50 p-3 space-y-2" data-testid="ai-credit-wallet"><div className="flex items-center justify-between gap-2"><span className="flex items-center gap-2 text-sm font-semibold text-gray-800"><Wallet size={16} /> AI credit balance</span><span className="text-base font-bold text-[#00509E]" data-testid="ai-credit-balance">{creditBalance == null ? "Loading…" : `${creditBalance} credits`}</span></div><p className="text-xs text-gray-600">New customer welcome balance: 50 credits. Full project: 12 credits · HTML website: 5 credits · plan: 1 credit.</p>{paymentsEnabled ? <div className="flex flex-wrap gap-2"><button type="button" onClick={startCreditTopup} disabled={topupBusy} className="inline-flex items-center gap-2 rounded-sm bg-[#00509E] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"><CreditCard size={14} /> {topupBusy ? "Please wait…" : "Add 84.5 credits · ₹119"}</button>{topupOrderId && <button type="button" onClick={verifyCreditTopup} disabled={topupBusy} className="rounded-sm border border-[#00509E] px-3 py-2 text-xs font-semibold text-[#00509E] disabled:opacity-50">Verify payment</button>}</div> : <p className="text-xs text-gray-500">Credit purchases are not enabled yet. Payment setup requires account-owner approval.</p>}</div>}
             </form>
 
             {projectPlan && (
@@ -862,7 +899,7 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
                 <button type="button" onClick={reviseWithAI} disabled={revising || revisionInstruction.trim().length < 10} data-testid="ai-revise-button" className="w-full min-h-10 flex items-center justify-center gap-2 bg-[#00509E] text-white text-sm font-semibold rounded-sm px-4 py-2">
                   {revising ? <><Loader2 size={15} className="animate-spin" /> Updating…</> : <><Sparkles size={15} /> Improve website with AI</>}
                 </button>
-                {!adminTesting && <p className="text-xs text-gray-500">{revisionsRemaining} HTML revisions remaining today.</p>}
+                {!adminTesting && <p className="text-xs text-gray-500">AI revision: 2 credits · project repair or multi-file revision: 5 credits · visual inspection: 1 credit per screenshot.</p>}
               </section>
             )}
 
