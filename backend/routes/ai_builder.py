@@ -288,7 +288,9 @@ async def generate_website(data: GenerateWebsiteIn, user: dict = Depends(get_cur
     db = get_db()
     operation_id = await _reserve_ai_credits(user, HTML_GENERATION_COST, "HTML website generation")
     try:
-        html = await asyncio.to_thread(_generate_html, data.prompt.strip(), None, 8192 if _is_admin_user(user) else 3072)
+        html, usage, provider_name, model_name = await asyncio.to_thread(
+            _generate_html, data.prompt.strip(), None, 8192 if _is_admin_user(user) else 3072, True
+        )
         title = (data.title or data.prompt.strip().splitlines()[0][:80]).strip() or "Untitled website"
         project = {
             "user_id": user["id"], "title": title, "prompt": data.prompt.strip(),
@@ -296,6 +298,12 @@ async def generate_website(data: GenerateWebsiteIn, user: dict = Depends(get_cur
         }
         result = await db.ai_projects.insert_one(project)
         project["_id"] = result.inserted_id
+        from routes.ai_credits import record_ai_usage
+        await record_ai_usage(
+            user_id=user["id"], operation_id="html-generation:" + str(result.inserted_id),
+            operation="html_generation", provider=provider_name, model=model_name,
+            usage=usage, project_id=str(result.inserted_id),
+        )
         await audit_log("ai_website_generated", user["id"], user.get("email"), "ai_project", str(result.inserted_id))
         balance = None if _is_admin_user(user) else round((await get_balance_milli(user["id"])) / 1000, 3)
         return {"project": _serialize_project(project), "remaining_today": None, "credit_balance": balance}
