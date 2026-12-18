@@ -1,0 +1,153 @@
+"""Daytona-backed ephemeral previews for generated web projects.
+
+Only multi-file web projects are supported. Generated application code runs inside
+an isolated Daytona sandbox; it is never executed by the ZEROAXIS API process.
+"""
+import os
+import re
+import time
+from pathlib import PurePosixPath
+from typing import Any
+
+
+PREVIEW_ROOT = "/workspace/zeroaxis"
+PREVIEW_PORT = 4173
+PREVIEW_LIFETIME_SECONDS = 1800
+MAX_PREVIEW_FILES = 31
+MAX_PREVIEW_BYTES = 1_000_000
+
+
+class DaytonaNotConfigured(RuntimeError):
+    """The Daytona provider is not configured."""
+
+
+class DaytonaPreviewError(RuntimeError):
+    """A preview could not be built or started."""
+
+
+def _validate_files(files: dict[str, str]) -> None:
+    if not isinstance(files, dict) or not files or len(files) > MAX_PREVIEW_FILES:
+        raise DaytonaPreviewError("The project has an invalid number of files.")
+    total = 0
+    for relative, content in files.items():
+        if not isinstance(relative, str) or not isinstance(content, str):
+            raise DaytonaPreviewError("Project files must contain text paths and contents.")
+        path = PurePosixPath(relative)
+        if path.is_absolute() or not path.parts or any(part in {"", ".", ".."} for part in path.parts):
+            raise DaytonaPreviewError("The project contains an unsafe file path.")
+        if "\x00" in relative or "\\" in relative:
+            raise DaytonaPreviewError("The project contains an unsafe file path.")
+        if len(content.encode("utf-8")) > 200_000:
+            raise DaytonaPreviewError("A project file is too large for preview.")
+        total += len(content.encode("utf-8"))
+        if total > MAX_PREVIEW_BYTES:
+            raise DaytonaPreviewError("The project is too large for preview.")
+    if not any(PurePosixPath(path).name == "index.html" for path in files):
+        if "package.json" not in files:
+            raise DaytonaPreviewError("A web preview needs index.html or a package.json web app.")
+
+
+def _result_exit_code(result: Any) -> int | None:
+    return getattr(result, "exit_code", None)
+
+
+def create_daytona_preview(files: dict[str, str], project_id: str, previous_sandbox_id: str | None = None) -> dict[str, str]:
+    """Create a short-lived Daytona sandbox and return its signed preview URL."""
+    if not os.environ.get("DAYTONA_API_KEY", "").strip():
+        raise DaytonaNotConfigured("Daytona is not configured on the backend.")
+    _validate_files(files)
+
+    try:
+        from daytona import Daytona
+    except ImportError as exc:
+        raise DaytonaNotConfigured("The Daytona Python SDK is not installed.") from exc
+
+    sandbox = None
+    try:
+        with Daytona() as daytona:
+            if previous_sandbox_id:
+                try:
+                    daytona.v2.delete(previous_sandbox_id, timeout=20)
+                except Exception:
+                    # A stale previous preview must not prevent a fresh preview.
+                    pass
+
+            safe_project = re.sub(r"[^a-zA-Z0-9-]", "-", project_id)[:24] or "project"
+            sandbox = daytona.v2.create(
+                name=f"zeroaxis-{safe_project}",
+                wait_seconds=60,
+                create_timeout_seconds=120,
+            )
+            if getattr(sandbox, "state", "started") not in {"started", "unknown"}:
+                raise DaytonaPreviewError("Daytona could not start the preview sandbox.")
+
+            for relative, content in files.items():
+                remote_path = f"{PREVIEW_ROOT}/{relative}"
+                sandbox.fs.write_text(remote_path, content)
+
+            package_json = files.get("package.json")
+            if package_json:
+                # Lifecycle scripts are disabled during dependency installation.
+                install = sandbox.process.run(
+                    "npm install --ignore-scripts --no-audit --no-fund --no-progress",
+                    cwd=PREVIEW_ROOT,
+                    timeout=180,
+                    execution_timeout=180,
+                )
+                if _result_exit_code(install) != 0:
+                    detail = (getattr(install, "stderr", "") or getattr(install, "output", "") or "")[:1200]
+                    raise DaytonaPreviewError(f"Dependencies could not be installed: {detail}")
+                server_command = (
+                    "npm run dev -- --host 0.0.0.0 --port 4173 --strictPort"
+                )
+            else:
+                server_command = "python3 -m http.server 4173 --bind 0.0.0.0"
+
+            sandbox.process.start(
+                server_command,
+                cwd=PREVIEW_ROOT,
+                execution_timeout=PREVIEW_LIFETIME_SECONDS,
+                keep_logs="until_cleanup",
+            )
+
+            ready = False
+            for _ in range(30):
+                if sandbox.ports.is_in_use(PREVIEW_PORT):
+                    ready = True
+                    break
+                time.sleep(1)
+            if not ready:
+                raise DaytonaPreviewError("The preview server did not become ready in time.")
+
+            # Automatically delete the sandbox after a short fixed lifetime.
+            sandbox.update_lifecycle_policy(
+                timeout_seconds=PREVIEW_LIFETIME_SECONDS,
+                on_timeout="delete",
+            )
+            link = sandbox.ports.signed_preview_link(
+                PREVIEW_PORT,
+                expires_in_seconds=3600,
+            )
+            return {
+                "sandbox_id": sandbox.id,
+                "preview_url": link.url,
+                "expires_in_seconds": 3600,
+                "sandbox_lifetime_seconds": PREVIEW_LIFETIME_SECONDS,
+            }
+    except DaytonaPreviewError:
+        if sandbox is not None:
+            try:
+                with Daytona() as cleanup_client:
+                    cleanup_client.v2.delete(sandbox.id, timeout=20)
+            except Exception:
+                pass
+        raise
+    except Exception as exc:
+        if sandbox is not None:
+            try:
+                with Daytona() as cleanup_client:
+                    cleanup_client.v2.delete(sandbox.id, timeout=20)
+            except Exception:
+                pass
+        # Do not leak provider responses, credentials, or internal request details.
+        raise DaytonaPreviewError("Daytona could not create the preview. Check backend logs and Daytona project permissions.") from exc
