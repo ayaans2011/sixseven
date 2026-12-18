@@ -185,6 +185,8 @@ def _generate_html(prompt: str, existing_html: Optional[str] = None) -> str:
             except (ValueError, AttributeError):
                 provider_error = "Non-JSON provider error"
             logger.error("AI provider request failed: provider=%s model=%s status=%s message=%s", provider, model, response.status_code, str(provider_error)[:300])
+            if provider == "aicredits" and response.status_code == 400:
+                raise HTTPException(status_code=502, detail="AICredits rejected the request parameters. Check that the selected model supports chat completions and the configured generation options.")
             if provider == "aicredits" and response.status_code == 401:
                 raise HTTPException(status_code=503, detail="AICredits rejected the API key. Check AICREDITS_API_KEY in the backend environment.")
             if provider == "aicredits" and response.status_code == 402:
