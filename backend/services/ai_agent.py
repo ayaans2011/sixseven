@@ -119,7 +119,7 @@ def _request_project_json(prompt: str) -> str:
             request_body = {"model": model, "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": prompt},
-            ], "temperature": 0.1, "max_completion_tokens": 12000,
+            ], "temperature": 0.1, "max_completion_tokens": 2500,
                 "response_format": {"type": "json_object"}}
             response = None
             for attempt in range(3):
@@ -140,7 +140,7 @@ def _request_project_json(prompt: str) -> str:
                     provider_message = response.json().get("error", {}).get("message", "")
                 except (ValueError, AttributeError):
                     provider_message = ""
-                if "failed to generate json" in str(provider_message).lower():
+                if any(marker in str(provider_message).lower() for marker in ("failed to generate json", "failed to validate json", "invalid json")):
                     fallback_body = dict(request_body)
                     fallback_body.pop("response_format", None)
                     response = requests.post(
