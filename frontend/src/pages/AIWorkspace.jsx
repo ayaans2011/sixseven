@@ -159,6 +159,7 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
   const [followupLoading, setFollowupLoading] = useState(false);
   const [opening, setOpening] = useState(false);
   const [creditBalance, setCreditBalance] = useState(null);
+  const [walletUnlimited, setWalletUnlimited] = useState(false);
   const [paymentsEnabled, setPaymentsEnabled] = useState(false);
   const [topupOrderId, setTopupOrderId] = useState("");
   const [topupBusy, setTopupBusy] = useState(false);
@@ -211,6 +212,7 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
       const [projectResponse, usageResponse, walletResponse] = await Promise.all([api.get("/ai/projects"), api.get("/ai/usage"), api.get("/ai/credits/wallet")]);
       setProjects(projectResponse.data);
       setCreditBalance(walletResponse.data.balance);
+      setWalletUnlimited(Boolean(walletResponse.data.unlimited));
       setPaymentsEnabled(Boolean(walletResponse.data.payments_enabled));
       try {
         const sandboxResponse = await api.get("/ai/agent/sandbox-status");
@@ -220,15 +222,17 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
   };
 
   const startCreditTopup = async () => {
+    let paymentWindow = window.open("about:blank", "_blank");
     setTopupBusy(true);
     try {
       const paymentWindow = window.open("about:blank", "_blank", "noopener,noreferrer");
       const { data } = await api.post("/ai/credits/topup/create");
       setTopupOrderId(data.order_id);
-      if (paymentWindow) paymentWindow.location.href = data.payment_url;
+      if (paymentWindow) { paymentWindow.opener = null; paymentWindow.location.href = data.payment_url; }
       else window.location.assign(data.payment_url);
       toast.success("Checkout opened. Complete payment, then verify it here.");
     } catch (error) {
+      paymentWindow?.close();
       toast.error(formatApiErrorDetail(error.response?.data?.detail) || "Could not start credit top-up.");
     } finally { setTopupBusy(false); }
   };
@@ -814,7 +818,7 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
               <button type="submit" data-testid="ai-generate-button" disabled={loading || prompt.trim().length < (mode === "multi_file" ? 30 : 20)} className="w-full min-h-11 flex items-center justify-center gap-2 bg-[#00509E] hover:bg-[#003E7A] disabled:opacity-50 text-white text-sm font-semibold rounded-sm px-4 py-3">
                 {loading ? <><Loader2 size={16} className="animate-spin" /> Generating project…</> : <><Sparkles size={16} /> Generate {mode === "multi_file" ? "full project" : "website"} <ArrowUpRight size={16} /></>}
               </button>
-              {adminTesting ? <p className="text-xs text-emerald-700">Admin testing: customer credit limits are bypassed for this admin account. External AI-provider and infrastructure limits still apply.</p> : <div className="rounded-sm border border-blue-100 bg-blue-50 p-3 space-y-2" data-testid="ai-credit-wallet"><div className="flex items-center justify-between gap-2"><span className="flex items-center gap-2 text-sm font-semibold text-gray-800"><Wallet size={16} /> AI credit balance</span><span className="text-base font-bold text-[#00509E]" data-testid="ai-credit-balance">{creditBalance == null ? "Loading…" : `${creditBalance} credits`}</span></div><p className="text-xs text-gray-600">New customer welcome balance: 50 credits. Full project: 12 credits · HTML website: 5 credits · plan: 1 credit.</p>{paymentsEnabled ? <div className="flex flex-wrap gap-2"><button type="button" onClick={startCreditTopup} disabled={topupBusy} className="inline-flex items-center gap-2 rounded-sm bg-[#00509E] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"><CreditCard size={14} /> {topupBusy ? "Please wait…" : "Add 84.5 credits · ₹119"}</button>{topupOrderId && <button type="button" onClick={verifyCreditTopup} disabled={topupBusy} className="rounded-sm border border-[#00509E] px-3 py-2 text-xs font-semibold text-[#00509E] disabled:opacity-50">Verify payment</button>}</div> : <p className="text-xs text-gray-500">Credit purchases are not enabled yet. Payment setup requires account-owner approval.</p>}</div>}
+              {(adminTesting || walletUnlimited) ? <p className="text-xs text-emerald-700">Admin testing: customer credit limits are bypassed for this admin account. External AI-provider and infrastructure limits still apply.</p> : <div className="rounded-sm border border-blue-100 bg-blue-50 p-3 space-y-2" data-testid="ai-credit-wallet"><div className="flex items-center justify-between gap-2"><span className="flex items-center gap-2 text-sm font-semibold text-gray-800"><Wallet size={16} /> AI credit balance</span><span className="text-base font-bold text-[#00509E]" data-testid="ai-credit-balance">{creditBalance == null ? "Loading…" : `${creditBalance} credits`}</span></div><p className="text-xs text-gray-600">New customer welcome balance: 50 credits. Full project: 12 credits · HTML website: 5 credits · plan: 1 credit.</p>{paymentsEnabled ? <div className="flex flex-wrap gap-2"><button type="button" onClick={startCreditTopup} disabled={topupBusy} className="inline-flex items-center gap-2 rounded-sm bg-[#00509E] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"><CreditCard size={14} /> {topupBusy ? "Please wait…" : "Add 84.5 credits · ₹119"}</button>{topupOrderId && <button type="button" onClick={verifyCreditTopup} disabled={topupBusy} className="rounded-sm border border-[#00509E] px-3 py-2 text-xs font-semibold text-[#00509E] disabled:opacity-50">Verify payment</button>}</div> : <p className="text-xs text-gray-500">Credit purchases are not enabled yet. Payment setup requires account-owner approval.</p>}</div>}
             </form>
 
             {projectPlan && (
