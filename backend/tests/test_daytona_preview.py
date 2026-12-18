@@ -203,9 +203,15 @@ def test_diagnostics_reads_process_state_and_redacts_secrets(monkeypatch):
         ),
         ports=SimpleNamespace(is_in_use=lambda port: True),
     )
-    client = SimpleNamespace(v2=SimpleNamespace(get=lambda sandbox_id: sandbox))
-    client.__enter__ = lambda self: self
-    client.__exit__ = lambda self, *_args: False
+    class FakeClient:
+        def __init__(self):
+            self.v2 = SimpleNamespace(get=lambda sandbox_id: sandbox)
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return False
+
+    client = FakeClient()
     monkeypatch.setitem(sys.modules, "daytona", SimpleNamespace(Daytona=lambda: client))
 
     result = daytona_preview.inspect_daytona_preview("sandbox-test-123")
