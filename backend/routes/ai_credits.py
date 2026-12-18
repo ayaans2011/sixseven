@@ -212,8 +212,11 @@ async def create_topup(data: TopupRequest, user: dict = Depends(get_current_user
     credits_milli = _topup_credits_milli(amount)
     db = get_db()
     await ensure_wallet(user["id"])
+    # Reuse only a checkout for the exact same amount. A pending ₹100 order
+    # must never be returned after the customer changes the form to ₹500.
     pending = await db.ai_credit_topups.find_one({
-        "user_id": user["id"], "status": "pending", "payment_url": {"$exists": True, "$ne": ""},
+        "user_id": user["id"], "status": "pending",
+        "amount": float(amount), "payment_url": {"$exists": True, "$ne": ""},
     }, sort=[("created_at", -1)])
     if pending:
         return {"order_id": pending["provider_order_id"], "amount": pending["amount"],
@@ -305,7 +308,80 @@ async def topup_status(provider_order_id: str, user: dict = Depends(get_current_
             "credits_added": int(topup["credits_milli"]) / 1000 if latest.get("status") == "credited" else 0}
 
 
-@router.get("/config")
+
+
+@router.get("/admin/overview")
+async def admin_ai_overview(user: dict = Depends(get_current_user)):
+    """Restricted AI billing, usage and generated-project overview for admins."""
+    if not _admin(user):
+        raise HTTPException(status_code=403, detail="Administrator access required.")
+
+    db = get_db()
+    topups = await db.ai_credit_topups.find(
+        {}, {"_id": 0, "user_id": 1, "provider_order_id": 1, "amount": 1,
+             "status": 1, "created_at": 1, "credited_at": 1, "txn_id": 1}
+    ).sort("created_at", -1).limit(500).to_list(500)
+    ledger = await db.ai_credit_ledger.find(
+        {"status": {"$in": ["charged", "refunded", "topup"]}},
+        {"_id": 0, "user_id": 1, "delta_milli": 1, "status": 1,
+         "description": 1, "created_at": 1}
+    ).sort("created_at", -1).limit(1000).to_list(1000)
+    projects = await db.ai_projects.find(
+        {}, {"_id": 1, "user_id": 1, "title": 1, "prompt": 1,
+             "project_type": 1, "files": 1, "html": 1, "created_at": 1,
+             "updated_at": 1}
+    ).sort("created_at", -1).limit(200).to_list(200)
+
+    credited = [item for item in topups if item.get("status") == "credited"]
+    revenue_inr = round(sum(float(item.get("amount", 0) or 0) for item in credited), 2)
+    charged_milli = sum(abs(int(item.get("delta_milli", 0) or 0))
+                        for item in ledger if item.get("status") == "charged")
+    refunded_milli = sum(int(item.get("delta_milli", 0) or 0)
+                         for item in ledger if item.get("status") == "refunded")
+    project_rows = []
+    for project in projects:
+        files = project.get("files") if isinstance(project.get("files"), dict) else {}
+        prompt = str(project.get("prompt") or "")
+        project_rows.append({
+            "id": str(project["_id"]),
+            "user_id": project.get("user_id"),
+            "title": str(project.get("title") or "Untitled project")[:120],
+            "project_type": project.get("project_type", "html"),
+            "prompt_summary": prompt[:240],
+            "file_count": len(files) if files else (1 if project.get("html") else 0),
+            "created_at": project.get("created_at"),
+            "updated_at": project.get("updated_at"),
+        })
+
+    return {
+        "financials": {
+            "verified_topup_revenue_inr": revenue_inr,
+            "verified_topup_count": len(credited),
+            "pending_topup_count": sum(1 for item in topups if item.get("status") == "pending"),
+            "failed_topup_count": sum(1 for item in topups if item.get("status") == "failed"),
+            "credits_charged": round(charged_milli / 1000, 3),
+            "credits_refunded": round(refunded_milli / 1000, 3),
+            "provider_cost_inr": None,
+            "gross_profit_inr": None,
+            "profit_status": "unavailable_until_actual_provider_token_usage_is_recorded",
+        },
+        "usage": {
+            "token_usage_tracking": "not_yet_available",
+            "note": "Current generation routes charge fixed operation credits and do not persist provider input/output token usage. Do not treat revenue as profit.",
+        },
+        "payments": [{
+            "customer_id": item.get("user_id"),
+            "order_id": item.get("provider_order_id"),
+            "amount_inr": item.get("amount"),
+            "status": item.get("status"),
+            "transaction_reference": item.get("txn_id"),
+            "created_at": item.get("created_at"),
+            "credited_at": item.get("credited_at"),
+        } for item in topups],
+        "generated_projects": project_rows,
+        "recent_credit_activity": ledger,
+    }
+\n\n@router.get("/config")
 async def credit_config(user: dict = Depends(get_current_user)):
     if _admin(user):
         return {"is_admin": True, "unlimited": True}
