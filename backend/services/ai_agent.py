@@ -56,9 +56,9 @@ def validate_project_files(raw: str) -> Dict[str, str]:
         if path in cleaned:
             raise HTTPException(status_code=502, detail="The AI returned duplicate file paths.")
         cleaned[path] = content
-    entry_files = {"index.html", "package.json", "main.py", "app.py", "pyproject.toml", "go.mod", "Cargo.toml", "pom.xml", "build.gradle", "composer.json"}
+    entry_files = {"index.html", "package.json", "main.py", "app.py", "pyproject.toml", "go.mod", "Cargo.toml", "pom.xml", "build.gradle", "composer.json", "main.go", "main.rs", "main.c", "main.cpp", "Main.java", "Program.cs", "index.php", "app.rb", "main.swift", "CMakeLists.txt"}
     if not any(path.rsplit("/", 1)[-1] in entry_files for path in cleaned):
-        raise HTTPException(status_code=502, detail="The project must include a recognised entry file such as index.html, package.json, main.py, or go.mod.")
+        raise HTTPException(status_code=502, detail="The project must include a recognised entry file for its requested language or framework.")
     return cleaned
 
 
