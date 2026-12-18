@@ -1,0 +1,106 @@
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+from services import daytona_preview
+
+
+class FakeSandbox:
+    id = "sandbox-test-123"
+    state = "started"
+
+    def __init__(self):
+        self.writes = []
+        self.commands = []
+        self.lifecycle = None
+        self.fs = SimpleNamespace(write_text=self._write_text)
+        self.process = SimpleNamespace(run=self._run, start=self._start)
+        self.ports = SimpleNamespace(
+            is_in_use=lambda port: port == daytona_preview.PREVIEW_PORT,
+            signed_preview_link=lambda port, expires_in_seconds: SimpleNamespace(
+                url="https://preview.example.test/signed"
+            ),
+        )
+
+    def _write_text(self, path, content):
+        self.writes.append((path, content))
+
+    def _run(self, command, **kwargs):
+        self.commands.append((command, kwargs))
+        return SimpleNamespace(exit_code=0, stderr="", output="")
+
+    def _start(self, command, **kwargs):
+        self.commands.append((command, kwargs))
+        return SimpleNamespace()
+
+    def update_lifecycle_policy(self, **kwargs):
+        self.lifecycle = kwargs
+
+
+class FakeDaytona:
+    def __init__(self, sandbox):
+        self.sandbox = sandbox
+        self.deleted = []
+        self.v2 = SimpleNamespace(
+            create=lambda **kwargs: sandbox,
+            delete=lambda sandbox_id, **kwargs: self.deleted.append(sandbox_id),
+        )
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+
+def install_fake_sdk(monkeypatch, sandbox):
+    client = FakeDaytona(sandbox)
+    monkeypatch.setitem(sys.modules, "daytona", SimpleNamespace(Daytona=lambda: client))
+    return client
+
+
+def test_daytona_preview_requires_api_key(monkeypatch):
+    monkeypatch.delenv("DAYTONA_API_KEY", raising=False)
+    with pytest.raises(daytona_preview.DaytonaNotConfigured):
+        daytona_preview.create_daytona_preview({"index.html": "<h1>Hi</h1>"}, "project-1")
+
+
+def test_daytona_preview_serves_static_site(monkeypatch):
+    monkeypatch.setenv("DAYTONA_API_KEY", "test-key")
+    sandbox = FakeSandbox()
+    install_fake_sdk(monkeypatch, sandbox)
+
+    result = daytona_preview.create_daytona_preview(
+        {"index.html": "<h1>Hello</h1>", "styles.css": "h1 { color: red; }"},
+        "project-1",
+    )
+
+    assert result["sandbox_id"] == sandbox.id
+    assert result["preview_url"] == "https://preview.example.test/signed"
+    assert ("/workspace/zeroaxis/index.html", "<h1>Hello</h1>") in sandbox.writes
+    assert any("python3 -m http.server 4173" in command for command, _ in sandbox.commands)
+    assert sandbox.lifecycle == {"timeout_seconds": 1800, "on_timeout": "delete"}
+
+
+def test_daytona_preview_installs_dependencies_without_lifecycle_scripts(monkeypatch):
+    monkeypatch.setenv("DAYTONA_API_KEY", "test-key")
+    sandbox = FakeSandbox()
+    install_fake_sdk(monkeypatch, sandbox)
+
+    daytona_preview.create_daytona_preview(
+        {
+            "index.html": "<div id='root'></div>",
+            "package.json": '{"scripts":{"dev":"vite"},"dependencies":{"vite":"latest"}}',
+        },
+        "project-2",
+    )
+
+    commands = [command for command, _ in sandbox.commands]
+    assert any("--ignore-scripts" in command for command in commands)
+    assert any("npm run dev" in command for command in commands)
+
+
+def test_daytona_preview_rejects_path_traversal():
+    with pytest.raises(daytona_preview.DaytonaPreviewError):
+        daytona_preview._validate_files({"../outside.html": "<h1>bad</h1>"})
