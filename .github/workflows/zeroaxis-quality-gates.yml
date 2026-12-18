@@ -31,7 +31,7 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements.txt
       - name: Install test dependencies
-        run: python -m pip install --upgrade pip pytest fastapi requests pydantic
+        run: python -m pip install --upgrade pip pytest pytest-xdist fastapi requests pydantic
       - name: Run project quality tests
         run: PYTHONPATH=. pytest -q tests/test_project_quality_gates.py tests/test_design_system.py
 
