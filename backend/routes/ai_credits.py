@@ -366,6 +366,12 @@ async def admin_ai_overview(user: dict = Depends(get_current_user)):
              "project_type": 1, "files": 1, "html": 1, "created_at": 1,
              "updated_at": 1}
     ).sort("created_at", -1).limit(200).to_list(200)
+    usage_rows = await db.ai_provider_usage.find(
+        {}, {"_id": 0, "user_id": 1, "project_id": 1, "operation": 1,
+             "provider": 1, "model": 1, "input_tokens": 1, "output_tokens": 1,
+             "total_tokens": 1, "cost_ex_gst_inr": 1, "gst_inr": 1,
+             "cost_inc_gst_inr": 1, "cost_status": 1, "created_at": 1}
+    ).sort("created_at", -1).limit(1000).to_list(1000)
 
     credited = [item for item in topups if item.get("status") == "credited"]
     revenue_inr = round(sum(float(item.get("amount", 0) or 0) for item in credited), 2)
@@ -373,6 +379,11 @@ async def admin_ai_overview(user: dict = Depends(get_current_user)):
                         for item in ledger if item.get("status") == "charged")
     refunded_milli = sum(int(item.get("delta_milli", 0) or 0)
                          for item in ledger if item.get("status") == "refunded")
+    metered = [item for item in usage_rows if item.get("total_tokens", 0) > 0]
+    usage_missing = sum(1 for item in usage_rows if not item.get("total_tokens"))
+    total_tokens = sum(int(item.get("total_tokens", 0) or 0) for item in metered)
+    provider_cost = round(sum(float(item.get("cost_inc_gst_inr", 0) or 0) for item in metered), 4)
+    gross_margin_estimate = round(revenue_inr - provider_cost, 2) if metered else None
     project_rows = []
     for project in projects:
         files = project.get("files") if isinstance(project.get("files"), dict) else {}
@@ -396,14 +407,21 @@ async def admin_ai_overview(user: dict = Depends(get_current_user)):
             "failed_topup_count": sum(1 for item in topups if item.get("status") == "failed"),
             "credits_charged": round(charged_milli / 1000, 3),
             "credits_refunded": round(refunded_milli / 1000, 3),
-            "provider_cost_inr": None,
-            "gross_profit_inr": None,
-            "profit_status": "unavailable_until_actual_provider_token_usage_is_recorded",
+            "provider_cost_estimate_inr": provider_cost if metered else None,
+            "gross_margin_estimate_inr": gross_margin_estimate,
+            "profit_status": "partial_estimate_not_accounting_profit" if metered else "unavailable_until_usage_is_recorded",
         },
         "usage": {
-            "token_usage_tracking": "not_yet_available",
-            "note": "Current generation routes charge fixed operation credits and do not persist provider input/output token usage. Do not treat revenue as profit.",
+            "recorded_operations": len(usage_rows),
+            "metered_operations": len(metered),
+            "usage_metadata_missing": usage_missing,
+            "input_tokens": sum(int(item.get("input_tokens", 0) or 0) for item in metered),
+            "output_tokens": sum(int(item.get("output_tokens", 0) or 0) for item in metered),
+            "total_tokens": total_tokens,
+            "provider_cost_estimate_inr": provider_cost if metered else None,
+            "cost_method": "Configured blended per-million-token rate plus configured GST; not provider invoice reconciliation.",
         },
+        "provider_usage": usage_rows,
         "payments": [{
             "customer_id": item.get("user_id"),
             "order_id": item.get("provider_order_id"),
