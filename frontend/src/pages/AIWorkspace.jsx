@@ -222,9 +222,11 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
   const startCreditTopup = async () => {
     setTopupBusy(true);
     try {
+      const paymentWindow = window.open("about:blank", "_blank", "noopener,noreferrer");
       const { data } = await api.post("/ai/credits/topup/create");
       setTopupOrderId(data.order_id);
-      window.open(data.payment_url, "_blank", "noopener,noreferrer");
+      if (paymentWindow) paymentWindow.location.href = data.payment_url;
+      else window.location.assign(data.payment_url);
       toast.success("Checkout opened. Complete payment, then verify it here.");
     } catch (error) {
       toast.error(formatApiErrorDetail(error.response?.data?.detail) || "Could not start credit top-up.");
@@ -262,6 +264,7 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
     try {
       const { data } = await api.post("/ai/agent/plan", { prompt: prompt.trim() });
       setProjectPlan(data.plan);
+      await loadProjects();
       toast.success("Your implementation plan is ready.");
     } catch (error) {
       toast.error(formatApiErrorDetail(error.response?.data?.detail) || "Could not create a project plan.");
@@ -293,7 +296,6 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
     try {
       if (mode === "multi_file") {
         const { data: queued } = await api.post("/ai/agent/generate", { prompt: requestText, title: title.trim() || undefined });
-        setRemaining(queued.remaining_today);
         updateAgentStep("Generating project files", "running", "Generation is running in the background. You can wait here while the job continues.");
         let result = null;
         const deadline = Date.now() + 15 * 60 * 1000;
@@ -334,7 +336,6 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
         const { data } = await api.post("/ai/generate", { prompt: requestText, title: title.trim() || undefined });
         setProject({ ...data.project, project_type: "html" });
         setEditedHtml(data.project.html || "");
-        setRemaining(data.remaining_today);
         updateAgentStep("Generating project files", "complete", "The website HTML was generated.");
         updateAgentStep("Saving the project", "complete", "The website has been saved to your account.");
         updateAgentStep("Running isolated checks", "skipped", "The isolated source checker is available for multi-file projects.");
