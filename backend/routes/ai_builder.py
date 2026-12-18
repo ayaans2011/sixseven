@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from database import get_db
 from security import get_current_user, audit_log
 from services.ai_agent import MAX_PROJECT_CHARS, generate_project_files, validate_project_files
+from services.agent_planner import create_agent_plan
 
 router = APIRouter(prefix="/api/ai", tags=["ai-builder"])
 logger = logging.getLogger(__name__)
@@ -512,3 +513,19 @@ async def download_agent_project(project_id: str, user: dict = Depends(get_curre
         media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="{filename}.zip"'},
     )
+
+
+
+class AgentPlanIn(BaseModel):
+    prompt: str = Field(min_length=30, max_length=8000)
+
+
+@router.post("/agent/plan")
+async def plan_agent_project(data: AgentPlanIn, user: dict = Depends(get_current_user)):
+    """Return a structured implementation plan; planning never executes generated code."""
+    prompt = data.prompt.strip()
+    if len(prompt) < 30:
+        raise HTTPException(status_code=422, detail="Describe the application in at least 30 non-space characters.")
+    plan = await asyncio.to_thread(create_agent_plan, prompt)
+    await audit_log("ai_agent_project_planned", user["id"], user.get("email"), "ai_project", "planning_only")
+    return {"plan": plan, "execution_status": "not_started"}
