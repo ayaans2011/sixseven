@@ -670,7 +670,15 @@ async def revise_agent_project_files(project_id: str, data: AgentReviseFilesIn, 
         "\nCurrent project files JSON: " + json.dumps({"files": existing_files}, ensure_ascii=False)[:MAX_PROJECT_CHARS]
     )
     try:
-        revised_files = await asyncio.to_thread(generate_project_files, revision_prompt, 8192 if _is_admin_user(user) else 4096)
+        revised_files, usage, provider_name, model_name = await asyncio.to_thread(
+            generate_project_files, revision_prompt, 8192 if _is_admin_user(user) else 4096, True
+        )
+        from routes.ai_credits import record_ai_usage
+        await record_ai_usage(
+            user_id=user["id"], operation_id="revision:" + str(uuid.uuid4()),
+            operation="multi_file_revision", provider=provider_name, model=model_name,
+            usage=usage, project_id=project_id,
+        )
     except Exception:
         await _refund_ai_credits(user, MULTIFILE_REVISION_COST, operation_id, "Multi-file revision failed")
         raise
@@ -723,7 +731,15 @@ async def repair_agent_project(project_id: str, data: AgentRepairIn, user: dict 
         "\nCurrent project files JSON: " + json.dumps({"files": existing_files}, ensure_ascii=False)[:MAX_PROJECT_CHARS]
     )
     try:
-        repaired_files = await asyncio.to_thread(generate_project_files, repair_prompt, 8192 if _is_admin_user(user) else 4096)
+        repaired_files, usage, provider_name, model_name = await asyncio.to_thread(
+            generate_project_files, repair_prompt, 8192 if _is_admin_user(user) else 4096, True
+        )
+        from routes.ai_credits import record_ai_usage
+        await record_ai_usage(
+            user_id=user["id"], operation_id="repair:" + str(uuid.uuid4()),
+            operation="multi_file_repair", provider=provider_name, model=model_name,
+            usage=usage, project_id=project_id,
+        )
     except Exception:
         await _refund_ai_credits(user, MULTIFILE_REVISION_COST, operation_id, "AI project repair failed")
         raise
