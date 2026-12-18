@@ -95,7 +95,7 @@ def test_daytona_preview_installs_dependencies_without_lifecycle_scripts(monkeyp
     daytona_preview.create_daytona_preview(
         {
             "index.html": "<div id='root'></div>",
-            "package.json": '{"scripts":{"dev":"vite","build":"vite build"},"dependencies":{"vite":"latest"}',
+            "package.json": '{"scripts":{"dev":"vite","build":"vite build"},"dependencies":{"vite":"latest"}}',
         },
         "project-2",
     )
