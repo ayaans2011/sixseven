@@ -1,18 +1,21 @@
 """Policy tests for customer AI credits and payment safety defaults."""
 
 from routes.ai_credits import (
-    TOPUP_AMOUNT,
-    TOPUP_MILLI,
     WELCOME_MILLI,
     _admin,
     _payments_enabled,
+    _topup_credits_milli,
 )
 
 
-def test_welcome_and_topup_package_values_are_server_defined():
+def test_welcome_credits_and_custom_topup_formula_are_server_defined():
+    from decimal import Decimal
+
     assert WELCOME_MILLI == 50_000
-    assert TOPUP_AMOUNT == 119.00
-    assert TOPUP_MILLI == 84_500
+    assert _topup_credits_milli(Decimal("100.00")) == 800_000_000
+    assert _topup_credits_milli(Decimal("500.00")) == 4_000_000_000
+    assert _topup_credits_milli(Decimal("501.00")) == 4_408_800_000
+    assert _topup_credits_milli(Decimal("1000.00")) == 8_800_000_000
 
 
 def test_only_database_admin_role_bypasses_customer_wallet():
