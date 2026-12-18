@@ -294,7 +294,9 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
 
             ready = False
             for _ in range(30):
-                if sandbox.ports.is_in_use(PREVIEW_PORT):
+                gateway_ready = sandbox.ports.is_in_use(PREVIEW_PORT)
+                frontend_ready = not backend_enabled or sandbox.ports.is_in_use(FRONTEND_UPSTREAM_PORT)
+                if gateway_ready and frontend_ready:
                     ready = True
                     break
                 time.sleep(1)
