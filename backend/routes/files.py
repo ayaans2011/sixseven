@@ -1,4 +1,4 @@
-"""File upload endpoints backed by Emergent Object Storage.
+"""File upload endpoints backed by MongoDB GridFS with legacy object-store reads.
 
 Attachments belong to an order or an enquiry. DB (`files` collection) is source of
 truth; storage holds the bytes. Soft-delete on remove (storage has no delete API).
