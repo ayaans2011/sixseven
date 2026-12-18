@@ -47,6 +47,11 @@ jobs:
       - name: Build frontend
         run: npm run build
         working-directory: frontend
+      - name: Summarize frontend dependency advisories
+        run: |
+          npm audit --json > /tmp/npm-audit.json || true
+          node -e "const a=require('/tmp/npm-audit.json'); for (const [name,v] of Object.entries(a.vulnerabilities||{})) console.log(name + ': ' + v.severity + ', direct=' + v.isDirect + ', fix=' + JSON.stringify(v.fixAvailable)); console.log('Totals:', JSON.stringify(a.metadata?.vulnerabilities||{}))"
+        working-directory: frontend
       - name: Audit all frontend dependencies (blocking)
         run: npm audit --audit-level=high
         working-directory: frontend
