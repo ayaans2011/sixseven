@@ -119,7 +119,12 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
                     package_data = json.loads(package_json)
                 except (TypeError, ValueError):
                     raise DaytonaPreviewError("The project's package.json is not valid JSON.")
-                build_script = (package_data.get("scripts") or {}).get("build")
+                if not isinstance(package_data, dict):
+                    raise DaytonaPreviewError("The project's package.json must contain a JSON object.")
+                scripts = package_data.get("scripts") or {}
+                if not isinstance(scripts, dict):
+                    raise DaytonaPreviewError("The project's package.json scripts field must be an object.")
+                build_script = scripts.get("build")
                 if build_script:
                     build = sandbox.process.run(
                         "npm run build",
