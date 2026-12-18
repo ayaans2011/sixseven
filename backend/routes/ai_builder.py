@@ -15,6 +15,7 @@ from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from pymongo.errors import DuplicateKeyError
 
 from database import get_db
 from security import get_current_user, audit_log
@@ -30,8 +31,7 @@ MAX_GENERATIONS_PER_DAY = 5
 MAX_REVISIONS_PER_DAY = 5
 MAX_HTML_CHARS = 400_000
 MAX_REVISION_INPUT_CHARS = 60_000
-MAX_SANDBOX_RUNS_PER_USER_PER_DAY = 1
-MAX_SANDBOX_RUNS_GLOBAL_PER_DAY = 1
+MAX_SANDBOX_RUNS_PER_DAY = 1
 
 
 class GenerateWebsiteIn(BaseModel):
@@ -624,6 +624,13 @@ async def sandbox_check_agent_project(project_id: str, user: dict = Depends(get_
     except Exception:
         raise HTTPException(status_code=404, detail="Project not found")
 
+    if (
+        os.environ.get("ZEROAXIS_SANDBOX_ENABLED", "").strip().lower() not in {"1", "true", "yes"}
+        or not os.environ.get("RENDER_API_KEY", "").strip()
+        or not os.environ.get("RENDER_WORKSPACE_ID", "").strip()
+    ):
+        raise HTTPException(status_code=503, detail="Isolated project checks are not enabled on this server.")
+
     db = get_db()
     project = await db.ai_projects.find_one(
         {"_id": oid, "user_id": user["id"], "project_type": "multi_file"},
@@ -632,41 +639,53 @@ async def sandbox_check_agent_project(project_id: str, user: dict = Depends(get_
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
+    try:
+        files = validate_project_files(json.dumps({"files": project.get("files", {})}, ensure_ascii=False))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
     now = datetime.now(timezone.utc)
     day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
-    runs_today = await db.ai_sandbox_runs.count_documents({
-        "user_id": user["id"],
-        "created_at": {"$gte": day_start},
-    })
-    global_runs_today = await db.ai_sandbox_runs.count_documents({
-        "created_at": {"$gte": day_start},
-    })
-    if runs_today >= MAX_SANDBOX_RUNS_PER_USER_PER_DAY or global_runs_today >= MAX_SANDBOX_RUNS_GLOBAL_PER_DAY:
+    reservation_id = "zeroaxis-sandbox-" + now.strftime("%Y-%m-%d")
+    try:
+        # A unique daily _id makes the initial global cap atomic under concurrent requests.
+        await db.ai_sandbox_runs.insert_one({
+            "_id": reservation_id,
+            "user_id": user["id"],
+            "project_id": str(oid),
+            "status": "running",
+            "created_at": now.isoformat(),
+            "network_policy": "deny-all",
+        })
+    except DuplicateKeyError:
         raise HTTPException(status_code=429, detail="The daily isolated-check limit has been reached. Try again tomorrow.")
 
     try:
-        files = validate_project_files(json.dumps({"files": project.get("files", {})}, ensure_ascii=False))
         result = await run_project_checks(files)
     except SandboxNotConfigured as exc:
+        await db.ai_sandbox_runs.delete_one({"_id": reservation_id})
         raise HTTPException(status_code=503, detail=str(exc))
     except ValueError as exc:
+        await db.ai_sandbox_runs.delete_one({"_id": reservation_id})
         raise HTTPException(status_code=422, detail=str(exc))
     except Exception:
+        await db.ai_sandbox_runs.update_one(
+            {"_id": reservation_id},
+            {"$set": {"status": "failed", "finished_at": datetime.now(timezone.utc).isoformat()}},
+        )
         logger.exception("Isolated project check failed for project_id=%s", project_id)
         raise HTTPException(status_code=502, detail="The isolated project check could not be completed. No preview was published.")
 
-    created_at = datetime.now(timezone.utc).isoformat()
-    record = {
-        "user_id": user["id"],
-        "project_id": str(oid),
-        "status": result.get("status"),
-        "exit_code": result.get("exit_code"),
-        "sandbox_id": result.get("sandbox_id"),
-        "cleanup_confirmed": result.get("cleanup_confirmed"),
-        "network_policy": "deny-all",
-        "created_at": created_at,
-    }
-    await db.ai_sandbox_runs.insert_one(record)
+    await db.ai_sandbox_runs.update_one(
+        {"_id": reservation_id},
+        {"$set": {
+            "status": result.get("status"),
+            "exit_code": result.get("exit_code"),
+            "sandbox_id": result.get("sandbox_id"),
+            "cleanup_confirmed": result.get("cleanup_confirmed"),
+            "finished_at": datetime.now(timezone.utc).isoformat(),
+        }},
+    )
     await audit_log("ai_agent_sandbox_check", user["id"], user.get("email"), "ai_project", str(oid))
     return {
         "project_id": project_id,
@@ -686,7 +705,7 @@ async def get_agent_sandbox_status(user: dict = Depends(get_current_user)):
     )
     return {
         "enabled": enabled,
-        "daily_limit": MAX_SANDBOX_RUNS_PER_USER_PER_DAY,
+        "daily_limit": MAX_SANDBOX_RUNS_PER_DAY,
         "message": "Isolated source checks only; no live preview or deployment." if enabled
             else "Isolated checks are not enabled on this server.",
     }
