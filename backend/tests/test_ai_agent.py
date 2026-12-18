@@ -201,3 +201,39 @@ def test_aicredits_uses_groq_fallback_on_rate_limit(monkeypatch):
     assert calls[1][0] == "https://api.groq.com/openai/v1/chat/completions"
     assert calls[1][1]["headers"]["Authorization"] == "Bearer test-groq-key"
     assert "index.html" in result
+
+
+
+def test_aicredits_model_ignores_legacy_ai_model_and_defaults_to_qwen(monkeypatch):
+    import services.ai_agent as ai_agent
+
+    monkeypatch.setenv("AI_PROVIDER", "aicredits")
+    monkeypatch.setenv("AI_MODEL", "openai/gpt-oss-120b")
+    monkeypatch.delenv("AICREDITS_MODEL", raising=False)
+
+    assert ai_agent.resolve_provider_model("aicredits", "openai/gpt-oss-120b") == "qwen/qwen3-coder"
+
+
+def test_aicredits_migrates_old_qwen_model_id(monkeypatch):
+    import services.ai_agent as ai_agent
+
+    monkeypatch.setenv("AICREDITS_MODEL", "qwen/qwen3-coder-480b")
+    assert ai_agent.resolve_provider_model("aicredits", "") == "qwen/qwen3-coder"
+
+
+def test_groq_fallback_is_disabled_unless_explicitly_enabled(monkeypatch):
+    import services.ai_agent as ai_agent
+
+    monkeypatch.delenv("AI_ALLOW_GROQ_FALLBACK", raising=False)
+    assert ai_agent.groq_fallback_enabled() is False
+    monkeypatch.setenv("AI_ALLOW_GROQ_FALLBACK", "true")
+    assert ai_agent.groq_fallback_enabled() is True
+
+
+def test_output_token_limit_is_bounded(monkeypatch):
+    import services.ai_agent as ai_agent
+
+    monkeypatch.setenv("AI_MAX_OUTPUT_TOKENS", "50000")
+    assert ai_agent.get_max_output_tokens() == 16000
+    monkeypatch.setenv("AI_MAX_OUTPUT_TOKENS", "100")
+    assert ai_agent.get_max_output_tokens() == 1024
