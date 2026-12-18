@@ -74,7 +74,7 @@ export function makeStaticPreview(files) {
 
 export function analyzeProjectFiles(files) {
   const entries = Object.entries(files || {});
-  const names = new Set(entries.map(([name]) => name.replace(/\\\\/g, "/")));
+  const names = new Set(entries.map(([name]) => name.replace(/\\/g, "/")));
   const findings = [];
   const htmlEntry = entries.find(([name]) => name === "index.html" || name.endsWith("/index.html"));
   const packageEntry = entries.find(([name]) => name === "package.json");
@@ -88,15 +88,15 @@ export function analyzeProjectFiles(files) {
     const [entryPath, html] = htmlEntry;
     const base = entryPath.includes("/") ? entryPath.slice(0, entryPath.lastIndexOf("/") + 1) : "";
     const refs = [
-      ...Array.from(html.matchAll(/<link\\b[^>]*href=["']([^"'#]+)["'][^>]*>/gi), (match) => match[1]),
-      ...Array.from(html.matchAll(/<script\\b[^>]*src=["']([^"'#]+)["'][^>]*>/gi), (match) => match[1]),
+      ...Array.from(html.matchAll(/<link\b[^>]*href=["']([^"'#]+)["'][^>]*>/gi), (match) => match[1]),
+      ...Array.from(html.matchAll(/<script\b[^>]*src=["']([^"'#]+)["'][^>]*>/gi), (match) => match[1]),
     ];
     for (const ref of refs) {
-      if (/^(?:[a-z]+:|\\/\\/|data:|#)/i.test(ref)) {
-        findings.push({ severity: "warning", title: "External asset not included", detail: `Preview isolation may block external asset: ${ref}` });
+      if (/^(?:[a-z]+:|\/\/|data:|#)/i.test(ref)) {
+        findings.push({ severity: "warning", title: "External asset not included", detail: \`Preview isolation may block external asset: \${ref}\` });
         continue;
       }
-      const clean = ref.split(/[?#]/)[0].replace(/^\\.\\//, "");
+      const clean = ref.split(/[?#]/)[0].replace(/^\.\//, "");
       const parts = [];
       (base + clean).split("/").forEach((part) => {
         if (!part || part === ".") return;
@@ -104,18 +104,18 @@ export function analyzeProjectFiles(files) {
       });
       const resolved = parts.join("/");
       if (!names.has(resolved) && !names.has(clean)) {
-        findings.push({ severity: "error", title: "Missing local asset", detail: `The HTML references "${ref}", but that file is not in the project.` });
+        findings.push({ severity: "error", title: "Missing local asset", detail: \`The HTML references "\${ref}", but that file is not in the project.\` });
       }
     }
-    if (/<script\\b[^>]*type=["']module["']/i.test(html)) {
+    if (/<script\b[^>]*type=["']module["']/i.test(html)) {
       findings.push({ severity: "warning", title: "Module script needs a build runtime", detail: "The static preview does not execute JavaScript module imports or install dependencies." });
     }
-    if (/<form\\b/i.test(html)) {
+    if (/<form\b/i.test(html)) {
       findings.push({ severity: "warning", title: "Form submission is restricted", detail: "The isolated preview blocks form submissions and network connections. Test form behaviour in a deployed app." });
     }
   }
   for (const [name, content] of entries) {
-    if (!String(content || "").trim()) findings.push({ severity: "warning", title: "Empty project file", detail: `${name} is empty.` });
+    if (!String(content || "").trim()) findings.push({ severity: "warning", title: "Empty project file", detail: \`\${name} is empty.\` });
   }
   if (!findings.length) findings.push({ severity: "good", title: "Basic source checks passed", detail: "An HTML entry page was found and no missing local assets or obvious preview blockers were detected." });
   return {
