@@ -132,7 +132,7 @@ async def run_project_checks(files: dict[str, str]) -> dict[str, Any]:
 
     try:
         from render import RenderAsync
-        from render.sandbox import SandboxExecExit, SandboxExecOutput
+        from render.sandbox import NetworkPolicy, SandboxExecExit, SandboxExecOutput
     except ImportError as exc:
         raise SandboxNotConfigured("The Render Sandbox SDK is not installed on this backend.") from exc
 
@@ -148,7 +148,7 @@ async def run_project_checks(files: dict[str, str]) -> dict[str, Any]:
         try:
             sandbox = await sandboxes.create(
                 timeout_seconds=MAX_SANDBOX_RUNTIME_SECONDS,
-                network_policy="deny-all",
+                network_policy=NetworkPolicy(type="deny-all"),
             )
             await sandboxes.wait_until_running(sandbox.id, timeout_seconds=60)
             await sandboxes.copy_to(sandbox.id, str(local_root), REMOTE_ROOT)
