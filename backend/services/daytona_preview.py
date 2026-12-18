@@ -52,6 +52,18 @@ def _validate_files(files: dict[str, str]) -> None:
         raise DaytonaPreviewError("A web preview needs a root index.html or package.json file.")
 
 
+def _validate_backend_requirements(content: str) -> None:
+    """Reject pip options and remote/VCS requirements in generated manifests."""
+    if not isinstance(content, str) or len(content.encode("utf-8")) > 100_000:
+        raise DaytonaPreviewError("The backend requirements file is too large.")
+    for raw_line in content.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith(("-", ".")) or "://" in line or "git+" in line or " @ " in line:
+            raise DaytonaPreviewError("Backend requirements must use package names and version pins only.")
+
+
 def _result_exit_code(result: Any) -> int | None:
     return getattr(result, "exit_code", None)
 
@@ -162,6 +174,7 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
             )
             backend_enabled = bool(backend_module and backend_requirements)
             if backend_enabled:
+                _validate_backend_requirements(files[backend_requirements])
                 requirements_path = f"{PREVIEW_ROOT}/{backend_requirements}"
                 install_backend = sandbox.process.run(
                     f"python3 -m pip install --disable-pip-version-check --no-input -r {requirements_path}",
