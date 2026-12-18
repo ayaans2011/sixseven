@@ -76,3 +76,29 @@ def test_generate_project_files_retries_invalid_provider_output(monkeypatch):
     result = ai_agent.generate_project_files("Create a simple website with a home page.")
     assert "index.html" in result
     assert "Recovered" in result["index.html"]
+
+
+
+def test_request_project_json_includes_design_brief_for_website(monkeypatch):
+    from types import SimpleNamespace
+    import services.ai_agent as ai_agent
+
+    captured = {}
+    monkeypatch.setenv("AI_PROVIDER", "gemini")
+    monkeypatch.setenv("AI_API_KEY", "test-key")
+    monkeypatch.delenv("AI_MODEL", raising=False)
+
+    def fake_post(url, **kwargs):
+        captured["payload"] = kwargs["json"]
+        return SimpleNamespace(
+            status_code=200,
+            json=lambda: {"candidates": [{"content": {"parts": [{"text": '{"files":{"index.html":"<html></html>"}}'}]}}]},
+        )
+
+    monkeypatch.setattr(ai_agent.requests, "post", fake_post)
+    result = ai_agent._request_project_json("Create a clean business website")
+    system_text = captured["payload"]["systemInstruction"]["parts"][0]["text"]
+
+    assert "VISUAL DESIGN BRIEF" in system_text
+    assert "design_tokens" in system_text
+    assert "index.html" in result
