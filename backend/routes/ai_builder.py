@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import io
 import json
 import zipfile
@@ -19,6 +20,7 @@ from database import get_db
 from security import get_current_user, audit_log
 from services.ai_agent import MAX_PROJECT_CHARS, generate_project_files, validate_project_files
 from services.agent_planner import create_agent_plan
+from services.visual_inspector import analyze_screenshot
 
 router = APIRouter(prefix="/api/ai", tags=["ai-builder"])
 logger = logging.getLogger(__name__)
@@ -349,6 +351,12 @@ class AgentGenerateIn(BaseModel):
     title: Optional[str] = Field(default=None, max_length=80)
 
 
+class VisualInspectIn(BaseModel):
+    screenshot_base64: str = Field(min_length=16, max_length=5_600_000)
+    mime_type: str = Field(pattern=r"^image/(png|jpeg|webp)$")
+    viewport: str = Field(default="unspecified", pattern=r"^(desktop|tablet|mobile|unspecified)$")
+
+
 def _serialize_agent_project(project: dict) -> dict:
     files = project.get("files") or {}
     return {
@@ -395,6 +403,31 @@ async def generate_agent_project(data: AgentGenerateIn, user: dict = Depends(get
         "project": _serialize_agent_project(project),
         "remaining_today": MAX_GENERATIONS_PER_DAY - used_today - 1,
     }
+
+
+@router.post("/projects/{project_id}/visual-inspect")
+async def inspect_agent_project_screenshot(project_id: str, data: VisualInspectIn, user: dict = Depends(get_current_user)):
+    """Analyze a user-supplied screenshot without executing or persisting project code or image data."""
+    try:
+        oid = ObjectId(project_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail="Project not found")
+    db = get_db()
+    project = await db.ai_projects.find_one(
+        {"_id": oid, "user_id": user["id"], "project_type": "multi_file"},
+        {"prompt": 1},
+    )
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    try:
+        image_bytes = base64.b64decode(data.screenshot_base64, validate=True)
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=422, detail="The screenshot data is not valid base64.")
+    report = await asyncio.to_thread(
+        analyze_screenshot, image_bytes, data.mime_type, project.get("prompt", ""), data.viewport
+    )
+    await audit_log("ai_agent_visual_inspection", user["id"], user.get("email"), "ai_project", project_id)
+    return {"project_id": project_id, "viewport": data.viewport, "report": report}
 
 
 @router.get("/projects/{project_id}/files")
