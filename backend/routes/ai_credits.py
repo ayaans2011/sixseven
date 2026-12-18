@@ -37,18 +37,21 @@ def _admin(user):
 
 async def ensure_wallet(user_id: str):
     db = get_db()
-    created = await db.ai_credit_wallets.update_one(
-        {"user_id": user_id},
-        {"$setOnInsert": {
-            "user_id": user_id,
-            "balance_milli": WELCOME_MILLI,
-            "welcome_granted": True,
-            "created_at": _now(),
-            "updated_at": _now(),
-        }},
-        upsert=True,
-    )
-    if created.upserted_id:
+    try:
+        created = await db.ai_credit_wallets.update_one(
+            {"user_id": user_id},
+            {"$setOnInsert": {
+                "user_id": user_id,
+                "balance_milli": WELCOME_MILLI,
+                "welcome_granted": True,
+                "created_at": _now(),
+                "updated_at": _now(),
+            }},
+            upsert=True,
+        )
+    except DuplicateKeyError:
+        created = None
+    if created and created.upserted_id:
         await db.ai_credit_ledger.update_one(
             {"operation_id": "welcome:" + user_id},
             {"$setOnInsert": {
