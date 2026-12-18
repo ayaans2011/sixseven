@@ -273,6 +273,7 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
                     cwd=PREVIEW_ROOT,
                     execution_timeout=PREVIEW_LIFETIME_SECONDS,
                     keep_logs="until_cleanup",
+                    name="zeroaxis-backend",
                 )
 
             sandbox.process.start(
@@ -280,6 +281,7 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
                 cwd=PREVIEW_ROOT,
                 execution_timeout=PREVIEW_LIFETIME_SECONDS,
                 keep_logs="until_cleanup",
+                name="zeroaxis-frontend",
             )
             if backend_enabled:
                 # The public preview port exposes only this fixed gateway. /api is
@@ -290,6 +292,7 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
                     cwd=PREVIEW_ROOT,
                     execution_timeout=PREVIEW_LIFETIME_SECONDS,
                     keep_logs="until_cleanup",
+                    name="zeroaxis-gateway",
                 )
 
             ready = False
@@ -349,3 +352,93 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
                 pass
         # Do not leak provider responses, credentials, or internal request details.
         raise DaytonaPreviewError("Daytona could not create the preview. Check backend logs and Daytona project permissions.") from exc
+
+
+_DIAGNOSTIC_PROCESS_NAMES = {
+    "zeroaxis-frontend": "frontend",
+    "zeroaxis-backend": "backend",
+    "zeroaxis-gateway": "api_gateway",
+}
+_DIAGNOSTIC_SECRET_PATTERNS = (
+    re.compile(r"(?i)(authorization\\s*[:=]\\s*bearer\\s+)\\S+"),
+    re.compile(r"(?i)(api[_-]?key\\s*[:=]\\s*)\\S+"),
+    re.compile(r"(?i)(token\\s*[:=]\\s*)\\S+"),
+    re.compile(r"(?i)(password\\s*[:=]\\s*)\\S+"),
+    re.compile(r"(?i)(secret\\s*[:=]\\s*)\\S+"),
+    re.compile(r"\\bsk-[A-Za-z0-9_-]{12,}\\b"),
+)
+
+
+def _redact_diagnostic_text(value: str) -> str:
+    text = str(value or "")
+    for pattern in _DIAGNOSTIC_SECRET_PATTERNS:
+        text = pattern.sub(r"\\1[REDACTED]" if pattern.groups else "[REDACTED]", text)
+    return text[-6000:]
+
+
+def inspect_daytona_preview(sandbox_id: str) -> dict[str, Any]:
+    """Read bounded process state and logs from an existing owned preview sandbox."""
+    if not os.environ.get("DAYTONA_API_KEY", "").strip():
+        raise DaytonaNotConfigured("Daytona is not configured on the backend.")
+    if not isinstance(sandbox_id, str) or not sandbox_id.strip() or len(sandbox_id) > 256:
+        raise DaytonaPreviewError("The preview sandbox reference is invalid.")
+    try:
+        from daytona import Daytona
+    except ImportError as exc:
+        raise DaytonaNotConfigured("The Daytona Python SDK is not installed.") from exc
+
+    try:
+        with Daytona() as daytona:
+            sandbox = daytona.v2.get(sandbox_id)
+            sandbox_state = str(getattr(sandbox, "state", "unknown"))
+            process_page = sandbox.process.list(state="all")
+            process_items = getattr(process_page, "items", []) or []
+            process_by_name = {
+                getattr(item, "name", None): item
+                for item in process_items
+                if getattr(item, "name", None) in _DIAGNOSTIC_PROCESS_NAMES
+            }
+            processes = []
+            for process_name, label in _DIAGNOSTIC_PROCESS_NAMES.items():
+                info = process_by_name.get(process_name)
+                state = str(getattr(info, "state", "not_found")) if info else "not_found"
+                entry = {"name": label, "state": state, "exit_code": getattr(info, "exit_code", None) if info else None, "logs": ""}
+                if info:
+                    try:
+                        handle = sandbox.process.connect(info.id)
+                        page = handle.logs(limit=100)
+                        frames = getattr(page, "items", []) or []
+                        entry["logs"] = _redact_diagnostic_text("".join(
+                            f"[{getattr(frame, 'channel', 'log')}] {getattr(frame, 'data', '')}"
+                            for frame in frames
+                        ))
+                    except Exception:
+                        entry["logs"] = "Logs are temporarily unavailable."
+                processes.append(entry)
+
+            ports = {}
+            for port in (PREVIEW_PORT, FRONTEND_UPSTREAM_PORT, BACKEND_PORT):
+                try:
+                    ports[str(port)] = bool(sandbox.ports.is_in_use(port))
+                except Exception:
+                    ports[str(port)] = False
+
+            expected = ["frontend"] + (["api_gateway", "backend"] if ports.get(str(BACKEND_PORT)) or
+                       any(item.get("name") == "backend" and item.get("state") != "not_found" for item in processes) else [])
+            by_label = {item["name"]: item for item in processes}
+            unhealthy = [name for name in expected if by_label.get(name, {}).get("state") != "running"]
+            if not ports.get(str(PREVIEW_PORT)):
+                unhealthy.append("preview_port")
+            if "backend" in expected and not ports.get(str(BACKEND_PORT)):
+                unhealthy.append("backend_port")
+            return {
+                "sandbox_state": sandbox_state,
+                "health": "healthy" if sandbox_state == "started" and not unhealthy else "degraded",
+                "issues": unhealthy,
+                "ports": ports,
+                "processes": processes,
+            }
+    except DaytonaPreviewError:
+        raise
+    except Exception as exc:
+        raise DaytonaPreviewError("Could not read diagnostics for this preview. It may have expired or stopped.") from exc
