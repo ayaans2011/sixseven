@@ -68,12 +68,15 @@ def _extract_html(content: str) -> str:
 def _generate_html(prompt: str, existing_html: Optional[str] = None) -> str:
     provider = os.environ.get("AI_PROVIDER", "gemini").strip().lower()
     model = os.environ.get("AI_MODEL", "").strip()
-    api_key = (
-        os.environ.get("GROQ_API_KEY", "").strip()
-        if provider == "groq"
-        else os.environ.get("AI_API_KEY", "").strip()
-    )
-    required_key_name = "GROQ_API_KEY" if provider == "groq" else "AI_API_KEY"
+    if provider == "groq":
+        api_key = os.environ.get("GROQ_API_KEY", "").strip()
+        required_key_name = "GROQ_API_KEY"
+    elif provider == "aicredits":
+        api_key = os.environ.get("AICREDITS_API_KEY", "").strip()
+        required_key_name = "AICREDITS_API_KEY"
+    else:
+        api_key = os.environ.get("AI_API_KEY", "").strip()
+        required_key_name = "AI_API_KEY"
     if not api_key:
         raise HTTPException(
             status_code=503,
@@ -123,10 +126,15 @@ def _generate_html(prompt: str, existing_html: Optional[str] = None) -> str:
                     model, attempt + 1, delay,
                 )
                 time.sleep(delay)
-        elif provider in {"groq", "openai", "openai-compatible"}:
+        elif provider in {"groq", "aicredits", "openai", "openai-compatible"}:
             if provider == "groq":
                 base_url = "https://api.groq.com/openai/v1"
                 model = model or "openai/gpt-oss-120b"
+            elif provider == "aicredits":
+                base_url = "https://api.aicredits.in/v1"
+                model = model or os.environ.get("AICREDITS_MODEL", "").strip()
+                if not model:
+                    raise HTTPException(status_code=500, detail="Set AICREDITS_MODEL to a model ID enabled in your AICredits dashboard.")
             else:
                 base_url = os.environ.get("AI_API_BASE_URL", "https://api.openai.com/v1").rstrip("/")
                 model = model or "gpt-4o-mini"
@@ -147,6 +155,28 @@ def _generate_html(prompt: str, existing_html: Optional[str] = None) -> str:
             )
         else:
             raise HTTPException(status_code=500, detail="Unsupported AI_PROVIDER. Use 'gemini', 'groq', or 'openai'.")
+
+        if provider == "aicredits" and (response.status_code == 429 or response.status_code >= 500):
+            groq_key = os.environ.get("GROQ_API_KEY", "").strip()
+            if groq_key:
+                logger.warning("AICredits temporarily unavailable; trying configured Groq fallback.")
+                fallback_body = {
+                    "model": os.environ.get("GROQ_FALLBACK_MODEL", "openai/gpt-oss-120b"),
+                    "messages": [
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    "temperature": 0.2,
+                    "max_completion_tokens": 4096,
+                }
+                response = requests.post(
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {groq_key}", "Content-Type": "application/json"},
+                    json=fallback_body,
+                    timeout=(10, 90),
+                )
+                provider = "groq-fallback"
+                model = fallback_body["model"]
 
         if response.status_code >= 400:
             # Log only a short provider error message and status; never log credentials or prompts.

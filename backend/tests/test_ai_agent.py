@@ -141,3 +141,63 @@ def test_generate_project_files_does_not_relabel_rate_limit_as_invalid_structure
         ai_agent.generate_project_files("Create a small website")
     assert exc.value.status_code == 429
     assert exc.value.detail == "Please wait before retrying."
+
+
+def test_request_project_json_supports_aicredits(monkeypatch):
+    from types import SimpleNamespace
+    import services.ai_agent as ai_agent
+
+    captured = {}
+    monkeypatch.setenv("AI_PROVIDER", "aicredits")
+    monkeypatch.setenv("AICREDITS_API_KEY", "test-aicredits-key")
+    monkeypatch.setenv("AICREDITS_MODEL", "openai/gpt-oss-120b")
+
+    def fake_post(url, **kwargs):
+        captured["url"] = url
+        captured["headers"] = kwargs["headers"]
+        captured["payload"] = kwargs["json"]
+        return SimpleNamespace(
+            status_code=200,
+            json=lambda: {"choices": [{"message": {"content": '{"files":{"index.html":"<html></html>"}}'}}]},
+        )
+
+    monkeypatch.setattr(ai_agent.requests, "post", fake_post)
+    result = ai_agent._request_project_json("Create a small website")
+
+    assert captured["url"] == "https://api.aicredits.in/v1/chat/completions"
+    assert captured["headers"]["Authorization"] == "Bearer test-aicredits-key"
+    assert captured["payload"]["model"] == "openai/gpt-oss-120b"
+    assert "index.html" in result
+
+
+def test_aicredits_uses_groq_fallback_on_rate_limit(monkeypatch):
+    from types import SimpleNamespace
+    import services.ai_agent as ai_agent
+
+    calls = []
+
+    def fake_post(url, **kwargs):
+        calls.append((url, kwargs))
+        if "aicredits.in" in url:
+            return SimpleNamespace(
+                status_code=429,
+                headers={},
+                json=lambda: {"error": {"message": "rate limited"}},
+            )
+        return SimpleNamespace(
+            status_code=200,
+            json=lambda: {"choices": [{"message": {"content": '{"files":{"index.html":"<html>Fallback</html>"}}'}}]},
+        )
+
+    monkeypatch.setenv("AI_PROVIDER", "aicredits")
+    monkeypatch.setenv("AICREDITS_API_KEY", "test-aicredits-key")
+    monkeypatch.setenv("AICREDITS_MODEL", "openai/gpt-oss-120b")
+    monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
+    monkeypatch.setattr(ai_agent.requests, "post", fake_post)
+
+    result = ai_agent._request_project_json("Create a small website")
+
+    assert len(calls) == 2
+    assert calls[1][0] == "https://api.groq.com/openai/v1/chat/completions"
+    assert calls[1][1]["headers"]["Authorization"] == "Bearer test-groq-key"
+    assert "index.html" in result
