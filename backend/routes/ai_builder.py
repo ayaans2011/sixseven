@@ -529,3 +529,62 @@ async def plan_agent_project(data: AgentPlanIn, user: dict = Depends(get_current
     plan = await asyncio.to_thread(create_agent_plan, prompt)
     await audit_log("ai_agent_project_planned", user["id"], user.get("email"), "ai_project", "planning_only")
     return {"plan": plan, "execution_status": "not_started"}
+
+
+
+class AgentFilesRevisionIn(BaseModel):
+    instruction: str = Field(min_length=10, max_length=2000)
+
+
+@router.post("/projects/{project_id}/revise-files")
+async def revise_agent_project_files(project_id: str, data: AgentFilesRevisionIn, user: dict = Depends(get_current_user)):
+    """Generate a reviewable multi-file revision proposal; never overwrite saved source automatically."""
+    try:
+        oid = ObjectId(project_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail="Project not found")
+    db = get_db()
+    project = await db.ai_projects.find_one(
+        {"_id": oid, "user_id": user["id"], "project_type": "multi_file"},
+        {"files": 1, "prompt": 1, "title": 1},
+    )
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    now = datetime.now(timezone.utc)
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+    revisions_today = await db.ai_revisions.count_documents({
+        "user_id": user["id"],
+        "created_at": {"$gte": day_start},
+        "kind": "agent_revision",
+    })
+    if revisions_today >= MAX_REVISIONS_PER_DAY:
+        raise HTTPException(status_code=429, detail=f"Daily AI revision limit reached ({MAX_REVISIONS_PER_DAY}). Try again tomorrow.")
+
+    existing_files = validate_project_files(json.dumps({"files": project.get("files") or {}}, ensure_ascii=False))
+    revision_prompt = (
+        "Revise this existing multi-file software project according to the user's requested changes. "
+        "Preserve the current framework, architecture, working features, and unrelated files. "
+        "Return the COMPLETE project file map, including every file required to run the project. "
+        "Do not silently remove features, replace the project with a mockup, add secrets, or invent integrations. "
+        "Original project request: " + str(project.get("prompt", ""))[:4000] +
+        "\nRequested changes: " + data.instruction.strip() +
+        "\nCurrent project files JSON: " +
+        json.dumps({"files": existing_files}, ensure_ascii=False)[:MAX_PROJECT_CHARS]
+    )
+    revised_files = await asyncio.to_thread(generate_project_files, revision_prompt)
+    await db.ai_revisions.insert_one({
+        "user_id": user["id"],
+        "project_id": project_id,
+        "kind": "agent_revision",
+        "instruction": data.instruction.strip(),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    })
+    await audit_log("ai_agent_project_revision_proposed", user["id"], user.get("email"), "ai_project", project_id)
+    return {
+        "id": project_id,
+        "files": revised_files,
+        "file_count": len(revised_files),
+        "remaining_today": max(0, MAX_REVISIONS_PER_DAY - revisions_today - 1),
+        "proposal_only": True,
+    }
