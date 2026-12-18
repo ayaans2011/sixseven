@@ -67,7 +67,7 @@ async def run_agent_generation_worker():
                     }},
                 )
                 continue
-            files = await asyncio.to_thread(generate_project_files, job["prompt"])
+            files = await asyncio.to_thread(generate_project_files, job["prompt"], job.get("max_output_tokens", 4096))
             await db.ai_generation_jobs.update_one(
                 {"_id": job_id, "status": "running"},
                 {"$set": {
