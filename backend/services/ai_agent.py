@@ -127,7 +127,8 @@ def build_project_architecture_guidance(prompt: str) -> str:
     ) + " Keep UI, domain logic, data access, and configuration separated. Include all imports and configuration needed to build the requested project. Add a README with setup and run instructions. Never place secrets in generated files."
 
 
-def _request_project_json(prompt: str) -> str:
+def _request_project_json(prompt: str, max_output_tokens: int | None = None) -> str:
+    output_budget = max(2048, min(int(max_output_tokens or get_max_output_tokens()), 8192))
     provider = os.environ.get("AI_PROVIDER", "gemini").strip().lower()
     model = os.environ.get("AI_MODEL", "").strip()
     if provider == "aicredits":
@@ -168,7 +169,7 @@ def _request_project_json(prompt: str) -> str:
                     "contents": [{"role": "user", "parts": [{"text": prompt}]}],
                     "generationConfig": {
                         "temperature": 0.1,
-                        "maxOutputTokens": 16000,
+                        "maxOutputTokens": output_budget,
                         "responseMimeType": "application/json",
                     },
                 },
@@ -190,7 +191,7 @@ def _request_project_json(prompt: str) -> str:
             request_body = {"model": model, "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": prompt},
-            ], "temperature": 0.1, "max_completion_tokens": get_max_output_tokens(),
+            ], "temperature": 0.1, "max_completion_tokens": output_budget,
                 "response_format": {"type": "json_object"}}
             # Do not immediately retry rate-limited requests: each retry consumes
             # more provider capacity and can turn a temporary 429 into repeated failures.
@@ -285,7 +286,7 @@ def _request_project_json(prompt: str) -> str:
         raise HTTPException(status_code=502, detail="The AI provider returned an unreadable response.")
 
 
-def generate_project_files(prompt: str) -> Dict[str, str]:
+def generate_project_files(prompt: str, max_output_tokens: int | None = None) -> Dict[str, str]:
     """Generate a file map, retrying once when the model violates the file contract."""
     first_error = None
     for attempt in range(2):
@@ -301,7 +302,7 @@ def generate_project_files(prompt: str) -> Dict[str, str]:
                 "Include a recognised entry file and every required source file."
             )
         try:
-            return validate_project_files(_request_project_json(retry_prompt))
+            return validate_project_files(_request_project_json(retry_prompt, max_output_tokens) if max_output_tokens is not None else _request_project_json(retry_prompt))
         except HTTPException as exc:
             if exc.status_code != 502:
                 raise

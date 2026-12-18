@@ -40,6 +40,10 @@ class FakeDatabase:
 def test_agent_generation_returns_queued_job_without_calling_provider(monkeypatch):
     db = FakeDatabase()
     monkeypatch.setattr(ai_builder, "get_db", lambda: db)
+    async def fake_reserve(*_args, **_kwargs): return "test-operation"
+    async def fake_balance(*_args, **_kwargs): return 38_000
+    monkeypatch.setattr(ai_builder, "_reserve_ai_credits", fake_reserve)
+    monkeypatch.setattr(ai_builder, "get_balance_milli", fake_balance)
     result = asyncio.run(
         ai_builder.generate_agent_project(
             ai_builder.AgentGenerateIn(prompt="Create a responsive student management portal with login and dashboard."),
