@@ -3,7 +3,6 @@ import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
 
-from bson import ObjectId
 from pymongo import ReturnDocument
 
 from database import get_db
