@@ -1,0 +1,73 @@
+import json
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+from services import daytona_browser
+
+
+class FakeSandbox:
+    state = "started"
+    def __init__(self, report=None):
+        self.report = report or {"status": "passed", "page_errors": [], "screenshot_base64": "aGVsbG8="}
+        self.writes = []
+        self.commands = []
+        self.fs = SimpleNamespace(write_text=self.write, read_text=lambda path: json.dumps(self.report))
+        self.ports = SimpleNamespace(is_in_use=lambda port: port == 4173)
+        self.process = SimpleNamespace(run=self.run)
+    def write(self, path, content):
+        self.writes.append((path, content))
+    def run(self, command, **kwargs):
+        self.commands.append(command)
+        return SimpleNamespace(exit_code=0, stderr="", output="")
+
+
+class FakeClient:
+    def __init__(self, sandbox):
+        self.v2 = SimpleNamespace(get=lambda sandbox_id: sandbox)
+    def __enter__(self):
+        return self
+    def __exit__(self, *_args):
+        return False
+
+
+def install_sdk(monkeypatch, sandbox):
+    monkeypatch.setitem(sys.modules, "daytona", SimpleNamespace(Daytona=lambda: FakeClient(sandbox)))
+
+
+def test_browser_test_requires_key(monkeypatch):
+    monkeypatch.delenv("DAYTONA_API_KEY", raising=False)
+    with pytest.raises(daytona_browser.DaytonaNotConfigured):
+        daytona_browser.run_daytona_browser_tests("sandbox-1")
+
+
+def test_browser_test_runs_in_existing_sandbox(monkeypatch):
+    monkeypatch.setenv("DAYTONA_API_KEY", "test-key")
+    sandbox = FakeSandbox()
+    install_sdk(monkeypatch, sandbox)
+    result = daytona_browser.run_daytona_browser_tests("sandbox-1")
+    assert result["status"] == "passed"
+    assert result["browser"] == "Playwright Chromium"
+    assert result["sandbox_isolated"] is True
+    assert any("playwright install chromium" in command for command in sandbox.commands)
+    assert any("python3 /tmp/zeroaxis_playwright_smoke.py" in command for command in sandbox.commands)
+    assert sandbox.writes and "127.0.0.1:4173" in sandbox.writes[0][1]
+
+
+def test_browser_test_rejects_stopped_sandbox(monkeypatch):
+    monkeypatch.setenv("DAYTONA_API_KEY", "test-key")
+    sandbox = FakeSandbox()
+    sandbox.state = "stopped"
+    install_sdk(monkeypatch, sandbox)
+    with pytest.raises(daytona_browser.DaytonaPreviewError, match="no longer running"):
+        daytona_browser.run_daytona_browser_tests("sandbox-1")
+
+
+def test_browser_test_requires_preview_port(monkeypatch):
+    monkeypatch.setenv("DAYTONA_API_KEY", "test-key")
+    sandbox = FakeSandbox()
+    sandbox.ports.is_in_use = lambda port: False
+    install_sdk(monkeypatch, sandbox)
+    with pytest.raises(daytona_browser.DaytonaPreviewError, match="preview server is not running"):
+        daytona_browser.run_daytona_browser_tests("sandbox-1")
