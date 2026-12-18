@@ -7,6 +7,7 @@ from pymongo import ReturnDocument
 
 from database import get_db
 from services.ai_agent import generate_project_files
+from routes.ai_credits import refund_credits
 
 logger = logging.getLogger(__name__)
 POLL_SECONDS = 2
@@ -102,6 +103,14 @@ async def run_agent_generation_worker():
             # Keep provider details bounded and never log prompts or credentials.
             message = getattr(exc, "detail", None) or "The AI could not finish this project. Please try again."
             message = str(message)[:500]
+            if job.get("credit_operation_id") and job.get("credit_cost_milli"):
+                try:
+                    await refund_credits(
+                        job["user_id"], int(job["credit_cost_milli"]),
+                        job["credit_operation_id"], "Multi-file generation failed",
+                    )
+                except Exception:
+                    logger.exception("Could not refund failed generation credits: job_id=%s", str(job_id))
             await db.ai_generation_jobs.update_one(
                 {"_id": job_id},
                 {"$set": {
