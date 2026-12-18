@@ -140,7 +140,7 @@ def _generate_html(prompt: str, existing_html: Optional[str] = None) -> str:
             request_body = {
                 "systemInstruction": {"parts": [{"text": system_prompt}]},
                 "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-                "generationConfig": {"temperature": 0.2, "maxOutputTokens": 4096},
+                "generationConfig": {"temperature": 0.2, "maxOutputTokens": 3072},
             }
             # Gemini can return 503 during temporary serving-capacity spikes.
             # Retry only 503 responses, with short bounded backoff (3 attempts total).
@@ -182,7 +182,7 @@ def _generate_html(prompt: str, existing_html: Optional[str] = None) -> str:
                         {"role": "user", "content": user_prompt},
                     ],
                     "temperature": 0.2,
-                    "max_completion_tokens": get_max_output_tokens(),
+                    "max_completion_tokens": min(get_max_output_tokens(), 3072),
                 },
                 timeout=(10, 90),
             )
@@ -200,7 +200,7 @@ def _generate_html(prompt: str, existing_html: Optional[str] = None) -> str:
                         {"role": "user", "content": user_prompt},
                     ],
                     "temperature": 0.2,
-                    "max_completion_tokens": 4096,
+                    "max_completion_tokens": 3072,
                 }
                 response = requests.post(
                     "https://api.groq.com/openai/v1/chat/completions",
@@ -454,6 +454,7 @@ async def generate_agent_project(data: AgentGenerateIn, user: dict = Depends(get
         "expires_at": now + timedelta(hours=48),
         "credit_operation_id": operation_id,
         "credit_cost_milli": MULTIFILE_GENERATION_COST if not _is_admin_user(user) else 0,
+        "max_output_tokens": 8192 if _is_admin_user(user) else 4096,
     }
     try:
         result = await db.ai_generation_jobs.insert_one(job)
@@ -649,7 +650,7 @@ async def revise_agent_project_files(project_id: str, data: AgentReviseFilesIn, 
         "\nCurrent project files JSON: " + json.dumps({"files": existing_files}, ensure_ascii=False)[:MAX_PROJECT_CHARS]
     )
     try:
-        revised_files = await asyncio.to_thread(generate_project_files, revision_prompt)
+        revised_files = await asyncio.to_thread(generate_project_files, revision_prompt, 8192 if _is_admin_user(user) else 4096)
     except Exception:
         await _refund_ai_credits(user, MULTIFILE_REVISION_COST, operation_id, "Multi-file revision failed")
         raise
@@ -702,7 +703,7 @@ async def repair_agent_project(project_id: str, data: AgentRepairIn, user: dict 
         "\nCurrent project files JSON: " + json.dumps({"files": existing_files}, ensure_ascii=False)[:MAX_PROJECT_CHARS]
     )
     try:
-        repaired_files = await asyncio.to_thread(generate_project_files, repair_prompt)
+        repaired_files = await asyncio.to_thread(generate_project_files, repair_prompt, 8192 if _is_admin_user(user) else 4096)
     except Exception:
         await _refund_ai_credits(user, MULTIFILE_REVISION_COST, operation_id, "AI project repair failed")
         raise
