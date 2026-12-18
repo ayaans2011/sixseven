@@ -62,6 +62,7 @@ async def run_agent_generation_worker():
                 "prompt": job["prompt"],
                 "files": files,
                 "project_type": "multi_file",
+                "generation_job_id": job_id,
                 "created_at": created_at,
             }
             result = await db.ai_projects.insert_one(project)
