@@ -38,7 +38,6 @@
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "cmdk": "1.1.1",
-    "cra-template": "1.2.0",
     "date-fns": "^3.6.0",
     "dayjs": "1.11.13",
     "embla-carousel-react": "8.6.0",
@@ -53,7 +52,6 @@
     "react-hook-form": "7.56.2",
     "react-resizable-panels": "3.0.1",
     "react-router-dom": "7.18.8",
-    "react-scripts": "5.0.1",
     "recharts": "3.6.0",
     "sonner": "2.0.3",
     "swr": "2.3.8",
@@ -95,7 +93,9 @@
     "eslint-plugin-react-hooks": "5.2.0",
     "globals": "15.15.0",
     "postcss": "8.5.23",
-    "tailwindcss": "3.4.17"
+    "tailwindcss": "3.4.17",
+    "react-scripts": "5.0.1",
+    "cra-template": "1.2.0"
   },
   "resolutions": {
     "react-router": "7.15.1",
@@ -145,13 +145,6 @@
   "overrides": {
     "websocket-driver": "0.8.3",
     "react-router": "7.18.8",
-    "nth-check": "2.1.1",
-    "qs": "6.16.3",
-    "serialize-javascript": "7.1.3",
-    "underscore": "1.13.8",
-    "uuid": "11.1.1",
-    "webpack-dev-middleware": "7.4.6",
-    "resolve-url-loader": "5.0.0",
     "zod": "4.6.7"
   }
 }
