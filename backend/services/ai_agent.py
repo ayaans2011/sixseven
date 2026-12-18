@@ -100,6 +100,8 @@ def validate_project_files(raw: str) -> Dict[str, str]:
 def _request_project_json(prompt: str) -> str:
     provider = os.environ.get("AI_PROVIDER", "gemini").strip().lower()
     model = os.environ.get("AI_MODEL", "").strip()
+    if provider == "aicredits":
+        model = resolve_provider_model(provider, model)
     if provider == "groq":
         api_key = os.environ.get("GROQ_API_KEY", "").strip()
         key_name = "GROQ_API_KEY"

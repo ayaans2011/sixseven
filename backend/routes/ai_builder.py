@@ -68,6 +68,8 @@ def _extract_html(content: str) -> str:
 def _generate_html(prompt: str, existing_html: Optional[str] = None) -> str:
     provider = os.environ.get("AI_PROVIDER", "gemini").strip().lower()
     model = os.environ.get("AI_MODEL", "").strip()
+    if provider == "aicredits":
+        model = resolve_provider_model(provider, model)
     if provider == "groq":
         api_key = os.environ.get("GROQ_API_KEY", "").strip()
         required_key_name = "GROQ_API_KEY"
