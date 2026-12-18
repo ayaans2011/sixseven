@@ -13,6 +13,7 @@ from typing import Any
 
 PREVIEW_ROOT = "/workspace/zeroaxis"
 PREVIEW_PORT = 4173
+BACKEND_PORT = 8000
 PREVIEW_LIFETIME_SECONDS = 1800
 MAX_PREVIEW_FILES = 51
 MAX_PREVIEW_BYTES = 2_000_000
@@ -144,6 +145,40 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
             else:
                 server_command = "python3 -m http.server 4173 --bind 0.0.0.0"
 
+            # Run a backend only for conventional, validated FastAPI layouts.
+            # Never accept a generated shell command or arbitrary module path.
+            backend_entrypoints = {
+                "main.py": "main:app",
+                "app/main.py": "app.main:app",
+                "backend/main.py": "backend.main:app",
+            }
+            backend_module = next(
+                (module for path, module in backend_entrypoints.items() if path in files),
+                None,
+            )
+            backend_requirements = next(
+                (path for path in ("requirements.txt", "backend/requirements.txt") if path in files),
+                None,
+            )
+            backend_enabled = bool(backend_module and backend_requirements)
+            if backend_enabled:
+                requirements_path = f"{PREVIEW_ROOT}/{backend_requirements}"
+                install_backend = sandbox.process.run(
+                    f"python3 -m pip install --disable-pip-version-check --no-input -r {requirements_path}",
+                    cwd=PREVIEW_ROOT,
+                    timeout=180,
+                    execution_timeout=180,
+                )
+                if _result_exit_code(install_backend) != 0:
+                    detail = (getattr(install_backend, "stderr", "") or getattr(install_backend, "output", "") or "")[:1000]
+                    raise DaytonaPreviewError(f"Backend dependencies could not be installed: {detail}")
+                sandbox.process.start(
+                    f"python3 -m uvicorn {backend_module} --host 0.0.0.0 --port {BACKEND_PORT}",
+                    cwd=PREVIEW_ROOT,
+                    execution_timeout=PREVIEW_LIFETIME_SECONDS,
+                    keep_logs="until_cleanup",
+                )
+
             sandbox.process.start(
                 server_command,
                 cwd=PREVIEW_ROOT,
@@ -169,9 +204,26 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
                 PREVIEW_PORT,
                 expires_in_seconds=3600,
             )
+            backend_url = None
+            if backend_enabled:
+                backend_ready = False
+                for _ in range(20):
+                    if sandbox.ports.is_in_use(BACKEND_PORT):
+                        backend_ready = True
+                        break
+                    time.sleep(1)
+                if not backend_ready:
+                    raise DaytonaPreviewError("The FastAPI backend did not become ready in time.")
+                backend_link = sandbox.ports.signed_preview_link(
+                    BACKEND_PORT,
+                    expires_in_seconds=3600,
+                )
+                backend_url = backend_link.url
             return {
                 "sandbox_id": sandbox.id,
                 "preview_url": link.url,
+                "backend_url": backend_url,
+                "backend_status": "running" if backend_enabled else "not_detected",
                 "expires_in_seconds": 3600,
                 "sandbox_lifetime_seconds": PREVIEW_LIFETIME_SECONDS,
                 "build_status": build_status,
