@@ -654,7 +654,7 @@ export default function AIWorkspace() {
           <p className="text-gray-600 max-w-2xl">Generate a multi-file project, edit its source files, preview its static entry page, and export the complete project.</p>
         </div>
 
-        {agentSteps.length > 0 && (
+        {(agentSteps.length > 0 || project?.project_type === "multi_file") && (
           <section className="mb-5 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(280px,0.85fr)] gap-4" aria-live="polite" data-testid="ai-agent-conversation">
             <div className="rounded-xl border border-[#E5E7EB] bg-white p-4 md:p-5 space-y-3">
               <div className="flex items-center justify-between gap-3">
@@ -671,6 +671,13 @@ export default function AIWorkspace() {
                   </div>
                 ))}
               </div>
+              {project?.project_type === "multi_file" && (
+                <form onSubmit={sendProjectMessage} className="mt-4 border-t border-[#E5E7EB] pt-3 space-y-2" data-testid="ai-followup-chat">
+                  <label htmlFor="ai-followup-message" className="text-xs font-semibold">Ask for another change</label>
+                  <textarea id="ai-followup-message" value={followupInstruction} onChange={(event) => setFollowupInstruction(event.target.value)} maxLength={2000} rows={2} placeholder="Example: Add a pricing page and link it in the navigation…" className="w-full rounded-lg border border-[#D1D5DB] px-3 py-2 text-sm resize-y" disabled={followupLoading} />
+                  <div className="flex items-center justify-between gap-3"><span className="text-[11px] text-gray-500">Updates this project; it does not start a new one.</span><button type="submit" disabled={followupLoading || followupInstruction.trim().length < 10} className="rounded-lg bg-[#00509E] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">{followupLoading ? "Updating…" : "Send to AI"}</button></div>
+                </form>
+              )}
             </div>
             <div className="rounded-xl border border-[#E5E7EB] bg-white p-4 md:p-5">
               <div className="flex items-center justify-between gap-3 mb-3"><h2 className="font-semibold text-sm">Live activity</h2><span className="text-[11px] text-gray-500">{agentSteps.filter((step) => step.status === "complete").length}/{agentSteps.length} complete</span></div>
