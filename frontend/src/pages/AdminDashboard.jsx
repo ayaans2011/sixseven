@@ -6,6 +6,7 @@ import { useAuth } from "@/lib/auth";
 import { toast } from "sonner";
 import { LayoutDashboard, Users, FileText, ShoppingBag, CreditCard, Server, Bell, ClipboardList, Settings, Download, Upload, Paperclip, Trash2, Search, BarChart3, ArrowRightCircle, MessageCircle, Tag, AlertTriangle } from "lucide-react";
 import MessagesThread from "@/components/MessagesThread";
+import AIWorkspace from "@/pages/AIWorkspace";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 
@@ -1028,6 +1029,7 @@ export default function AdminDashboard() {
   const { user, logout } = useAuth();
   const links = [
     { to: "/admin", label: "Dashboard", icon: LayoutDashboard, end: true },
+    { to: "/admin/ai-testing", label: "AI Testing", icon: Sparkles },
     { to: "/admin/customers", label: "Customers", icon: Users },
     { to: "/admin/enquiries", label: "Enquiries", icon: FileText },
     { to: "/admin/support", label: "Support Tickets", icon: MessageCircle },
@@ -1067,6 +1069,7 @@ export default function AdminDashboard() {
         <div className="p-6">
           <Routes>
             <Route index element={<Dash />} />
+            <Route path="ai-testing" element={<AIWorkspace adminTesting />} />
             <Route path="customers" element={<Customers />} />
             <Route path="enquiries" element={<Enquiries />} />
             <Route path="support" element={<SupportTicketsAdmin />} />
