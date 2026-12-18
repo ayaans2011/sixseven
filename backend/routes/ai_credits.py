@@ -13,6 +13,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
 
 from database import get_client, get_db
 from security import get_current_user, audit_log
@@ -66,57 +67,66 @@ async def get_balance_milli(user_id: str) -> int:
 
 
 async def charge_credits(user_id: str, milli: int, operation_id: str, description: str):
-    """Atomically debit one user's wallet; the operation id prevents duplicate charges."""
+    """Atomically debit one user's wallet and write its ledger entry."""
     if milli <= 0:
         return
     db = get_db()
     await ensure_wallet(user_id)
-    existing = await db.ai_credit_ledger.find_one({"operation_id": operation_id})
-    if existing:
-        if existing.get("user_id") != user_id:
-            raise HTTPException(status_code=409, detail="Credit operation reference conflict.")
-        if existing.get("status") == "charged":
-            return
-        raise HTTPException(status_code=409, detail="This credit operation is already being processed.")
+    client = get_client()
     try:
-        await db.ai_credit_ledger.insert_one({
-            "operation_id": operation_id, "user_id": user_id, "delta_milli": -milli,
-            "status": "reserved", "description": description, "created_at": _now(),
-        })
-    except Exception:
+        async with await client.start_session() as session:
+            async with session.start_transaction():
+                existing = await db.ai_credit_ledger.find_one(
+                    {"operation_id": operation_id}, session=session
+                )
+                if existing:
+                    if existing.get("user_id") != user_id:
+                        raise HTTPException(status_code=409, detail="Credit operation reference conflict.")
+                    if existing.get("status") == "charged":
+                        return
+                    raise HTTPException(status_code=409, detail="This credit operation is already being processed.")
+                changed = await db.ai_credit_wallets.update_one(
+                    {"user_id": user_id, "balance_milli": {"$gte": milli}},
+                    {"$inc": {"balance_milli": -milli}, "$set": {"updated_at": _now()}},
+                    session=session,
+                )
+                if not changed.modified_count:
+                    raise HTTPException(status_code=402, detail="You have run out of AI credits. Top up your wallet to continue.")
+                await db.ai_credit_ledger.insert_one({
+                    "operation_id": operation_id, "user_id": user_id, "delta_milli": -milli,
+                    "status": "charged", "description": description, "created_at": _now(),
+                }, session=session)
+    except DuplicateKeyError:
+        existing = await db.ai_credit_ledger.find_one({"operation_id": operation_id})
+        if existing and existing.get("user_id") == user_id and existing.get("status") == "charged":
+            return
         raise HTTPException(status_code=409, detail="This credit operation was already submitted.")
-    changed = await db.ai_credit_wallets.update_one(
-        {"user_id": user_id, "balance_milli": {"$gte": milli}},
-        {"$inc": {"balance_milli": -milli}, "$set": {"updated_at": _now()}},
-    )
-    if not changed.modified_count:
-        await db.ai_credit_ledger.delete_one({"operation_id": operation_id, "status": "reserved"})
-        raise HTTPException(status_code=402, detail="You have run out of AI credits. Top up your wallet to continue.")
-    await db.ai_credit_ledger.update_one(
-        {"operation_id": operation_id, "status": "reserved"},
-        {"$set": {"status": "charged", "charged_at": _now()}},
-    )
 
 
 async def refund_credits(user_id: str, milli: int, operation_id: str, reason: str):
+    """Refund a failed AI operation exactly once."""
     if milli <= 0:
         return
     db = get_db()
-    reservation = await db.ai_credit_ledger.find_one_and_update(
-        {"operation_id": operation_id, "user_id": user_id, "status": "charged"},
-        {"$set": {"status": "refunded", "refund_reason": reason[:180], "refunded_at": _now()}},
-        return_document=ReturnDocument.BEFORE,
-    )
-    if reservation:
-        await db.ai_credit_wallets.update_one(
-            {"user_id": user_id},
-            {"$inc": {"balance_milli": milli}, "$set": {"updated_at": _now()}},
-        )
-        await db.ai_credit_ledger.insert_one({
-            "operation_id": "refund:" + operation_id, "user_id": user_id,
-            "delta_milli": milli, "status": "refunded", "description": reason[:180],
-            "created_at": _now(),
-        })
+    client = get_client()
+    async with await client.start_session() as session:
+        async with session.start_transaction():
+            reservation = await db.ai_credit_ledger.find_one_and_update(
+                {"operation_id": operation_id, "user_id": user_id, "status": "charged"},
+                {"$set": {"status": "refunded", "refund_reason": reason[:180], "refunded_at": _now()}},
+                return_document=ReturnDocument.BEFORE, session=session,
+            )
+            if reservation:
+                await db.ai_credit_wallets.update_one(
+                    {"user_id": user_id},
+                    {"$inc": {"balance_milli": milli}, "$set": {"updated_at": _now()}},
+                    session=session,
+                )
+                await db.ai_credit_ledger.insert_one({
+                    "operation_id": "refund:" + operation_id, "user_id": user_id,
+                    "delta_milli": milli, "status": "refunded", "description": reason[:180],
+                    "created_at": _now(),
+                }, session=session)
 
 
 def _zap_key():
