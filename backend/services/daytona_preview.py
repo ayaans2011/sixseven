@@ -81,11 +81,14 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
                 raise DaytonaPreviewError("Daytona could not start the preview sandbox.")
 
             sandbox.fs.mkdir(PREVIEW_ROOT)
+            created_dirs = set()
             for relative, content in files.items():
                 relative_path = PurePosixPath(relative)
                 for parent in reversed(relative_path.parents):
-                    if str(parent) != ".":
-                        sandbox.fs.mkdir(f"{PREVIEW_ROOT}/{parent}")
+                    parent_name = str(parent)
+                    if parent_name != "." and parent_name not in created_dirs:
+                        sandbox.fs.mkdir(f"{PREVIEW_ROOT}/{parent_name}")
+                        created_dirs.add(parent_name)
                 remote_path = f"{PREVIEW_ROOT}/{relative}"
                 sandbox.fs.write_text(remote_path, content)
 
