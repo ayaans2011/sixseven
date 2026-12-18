@@ -209,7 +209,11 @@ def test_agent_repair_returns_proposal_without_overwriting_saved_files(monkeypat
         return None
 
     monkeypatch.setattr(ai_builder, "get_db", lambda: db)
-    monkeypatch.setattr(ai_builder, "generate_project_files", lambda prompt: {
+    async def fake_reserve(*_args, **_kwargs): return "test-operation"
+    async def fake_refund(*_args, **_kwargs): return None
+    monkeypatch.setattr(ai_builder, "_reserve_ai_credits", fake_reserve)
+    monkeypatch.setattr(ai_builder, "_refund_ai_credits", fake_refund)
+    monkeypatch.setattr(ai_builder, "generate_project_files", lambda prompt, max_output_tokens=None: {
         "index.html": "<html><body>Proposed fix</body></html>"
     })
     monkeypatch.setattr(ai_builder, "audit_log", fake_audit_log)
