@@ -119,7 +119,7 @@ def _request_project_json(prompt: str) -> str:
             request_body = {"model": model, "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": prompt},
-            ], "temperature": 0.1, "max_completion_tokens": 3500,
+            ], "temperature": 0.1, "max_completion_tokens": 12000,
                 "response_format": {"type": "json_object"}}
             response = None
             for attempt in range(3):
