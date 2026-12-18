@@ -228,6 +228,7 @@ async def list_projects(user: dict = Depends(get_current_user)):
             "title": item.get("title", "Untitled website"),
             "prompt": item.get("prompt", ""),
             "created_at": item.get("created_at"),
+            "project_type": item.get("project_type", "html"),
         }
         for item in items
     ]
@@ -432,6 +433,62 @@ async def update_agent_project_files(project_id: str, data: AgentFilesUpdateIn, 
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="Project not found")
     return {"id": project_id, "files": files, "file_count": len(files)}
+
+
+class AgentRepairIn(BaseModel):
+    instruction: str = Field(min_length=10, max_length=2000)
+    error_message: str = Field(min_length=1, max_length=8000)
+
+
+@router.post("/projects/{project_id}/repair")
+async def repair_agent_project(project_id: str, data: AgentRepairIn, user: dict = Depends(get_current_user)):
+    """Use the configured model to propose corrected source files from a user-supplied build/runtime error."""
+    try:
+        oid = ObjectId(project_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail="Project not found")
+    db = get_db()
+    project = await db.ai_projects.find_one(
+        {"_id": oid, "user_id": user["id"], "project_type": "multi_file"},
+        {"files": 1, "prompt": 1, "title": 1},
+    )
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    existing_files = project.get("files") or {}
+    now = datetime.now(timezone.utc)
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+    repairs_today = await db.ai_revisions.count_documents({
+        "user_id": user["id"],
+        "created_at": {"$gte": day_start},
+        "kind": "agent_repair",
+    })
+    if repairs_today >= MAX_REVISIONS_PER_DAY:
+        raise HTTPException(status_code=429, detail=f"Daily AI repair limit reached ({MAX_REVISIONS_PER_DAY}). Try again tomorrow.")
+    repair_prompt = (
+        "Repair this existing project while preserving its architecture and unrelated features. "
+        "Return the complete corrected file map, including unchanged files needed by the project. "
+        "Original request: " + str(project.get("prompt", ""))[:4000] +
+        "\nUser repair instruction: " + data.instruction.strip() +
+        "\nBuild or runtime error: " + data.error_message.strip() +
+        "\nCurrent project files JSON: " + json.dumps({"files": existing_files}, ensure_ascii=False)[:MAX_PROJECT_CHARS]
+    )
+    repaired_files = await asyncio.to_thread(generate_project_files, repair_prompt)
+    result = await db.ai_projects.update_one(
+        {"_id": oid, "user_id": user["id"], "project_type": "multi_file"},
+        {"$set": {"files": repaired_files, "updated_at": datetime.now(timezone.utc).isoformat()}},
+    )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Project not found")
+    await db.ai_revisions.insert_one({
+        "user_id": user["id"],
+        "project_id": project_id,
+        "kind": "agent_repair",
+        "instruction": data.instruction.strip(),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    })
+    await audit_log("ai_agent_project_repaired", user["id"], user.get("email"), "ai_project", project_id)
+    return {"id": project_id, "files": repaired_files, "file_count": len(repaired_files),
+            "remaining_today": max(0, MAX_REVISIONS_PER_DAY - repairs_today - 1)}
 
 
 @router.get("/projects/{project_id}/download")

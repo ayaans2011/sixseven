@@ -34,3 +34,20 @@ def test_validate_project_files_requires_entry_file():
 def test_validate_project_files_accepts_fenced_json():
     raw = '```json\n{"files":{"index.html":"<html></html>"}}\n```'
     assert "index.html" in validate_project_files(raw)
+
+
+def test_validate_project_files_accepts_python_project():
+    result = validate_project_files(json.dumps({"files": {
+        "main.py": "print('hello')",
+        "requirements.txt": "fastapi",
+        "src/app.py": "app = None",
+    }}))
+    assert "main.py" in result
+
+
+def test_validate_project_files_accepts_go_project():
+    result = validate_project_files(json.dumps({"files": {
+        "go.mod": "module example",
+        "main.go": "package main",
+    }}))
+    assert "main.go" in result
