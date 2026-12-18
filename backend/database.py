@@ -48,6 +48,8 @@ async def ensure_indexes():
     await db.ai_credit_topups.create_index("provider_order_id", unique=True)
     await db.ai_credit_topups.create_index("txn_id", unique=True, sparse=True)
     await db.ai_credit_topups.create_index([("user_id", 1), ("created_at", -1)])
+    await db.ai_provider_usage.create_index("operation_id", unique=True)
+    await db.ai_provider_usage.create_index([("created_at", -1)])
     await db.ai_generation_jobs.create_index([("user_id", 1), ("created_at", -1)])
     await db.ai_generation_jobs.create_index("expires_at", expireAfterSeconds=0)
     await db.ai_generation_jobs.create_index([("status", 1), ("updated_at", 1)])

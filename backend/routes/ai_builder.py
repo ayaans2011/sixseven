@@ -96,7 +96,7 @@ def _extract_html(content: str) -> str:
     return value
 
 
-def _generate_html(prompt: str, existing_html: Optional[str] = None, max_output_tokens: Optional[int] = None) -> str:
+def _generate_html(prompt: str, existing_html: Optional[str] = None, max_output_tokens: Optional[int] = None, return_usage: bool = False):
     output_budget = max(2048, min(int(max_output_tokens or get_max_output_tokens()), 8192))
     provider = os.environ.get("AI_PROVIDER", "gemini").strip().lower()
     model = os.environ.get("AI_MODEL", "").strip()
@@ -241,7 +241,11 @@ def _generate_html(prompt: str, existing_html: Optional[str] = None, max_output_
             raise HTTPException(status_code=502, detail="The AI provider could not complete this generation. Check the provider configuration and try again.")
 
         payload = response.json()
+        usage_data = payload.get("usageMetadata") or {}
         if provider == "gemini":
+            usage = {"input_tokens": int(usage_data.get("promptTokenCount", 0) or 0),
+                     "output_tokens": int(usage_data.get("candidatesTokenCount", 0) or 0),
+                     "total_tokens": int(usage_data.get("totalTokenCount", 0) or 0)}
             candidates = payload.get("candidates") or []
             parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
             content = "\\n".join(
@@ -249,9 +253,16 @@ def _generate_html(prompt: str, existing_html: Optional[str] = None, max_output_
             )
         else:
             content = payload.get("choices", [{}])[0].get("message", {}).get("content", "")
+            usage_data = payload.get("usage") or {}
+            usage = {"input_tokens": int(usage_data.get("prompt_tokens", 0) or 0),
+                     "output_tokens": int(usage_data.get("completion_tokens", 0) or 0),
+                     "total_tokens": int(usage_data.get("total_tokens", 0) or 0)}
+        if not usage["total_tokens"]:
+            usage["total_tokens"] = usage["input_tokens"] + usage["output_tokens"]
         if not content:
             raise HTTPException(status_code=502, detail="The AI provider returned an empty response. Please try again.")
-        return _extract_html(content)
+        html = _extract_html(content)
+        return (html, usage, provider, model) if return_usage else html
     except HTTPException:
         raise
     except requests.Timeout:
@@ -277,7 +288,9 @@ async def generate_website(data: GenerateWebsiteIn, user: dict = Depends(get_cur
     db = get_db()
     operation_id = await _reserve_ai_credits(user, HTML_GENERATION_COST, "HTML website generation")
     try:
-        html = await asyncio.to_thread(_generate_html, data.prompt.strip(), None, 8192 if _is_admin_user(user) else 3072)
+        html, usage, provider_name, model_name = await asyncio.to_thread(
+            _generate_html, data.prompt.strip(), None, 8192 if _is_admin_user(user) else 3072, True
+        )
         title = (data.title or data.prompt.strip().splitlines()[0][:80]).strip() or "Untitled website"
         project = {
             "user_id": user["id"], "title": title, "prompt": data.prompt.strip(),
@@ -285,6 +298,12 @@ async def generate_website(data: GenerateWebsiteIn, user: dict = Depends(get_cur
         }
         result = await db.ai_projects.insert_one(project)
         project["_id"] = result.inserted_id
+        from routes.ai_credits import record_ai_usage
+        await record_ai_usage(
+            user_id=user["id"], operation_id="html-generation:" + str(result.inserted_id),
+            operation="html_generation", provider=provider_name, model=model_name,
+            usage=usage, project_id=str(result.inserted_id),
+        )
         await audit_log("ai_website_generated", user["id"], user.get("email"), "ai_project", str(result.inserted_id))
         balance = None if _is_admin_user(user) else round((await get_balance_milli(user["id"])) / 1000, 3)
         return {"project": _serialize_project(project), "remaining_today": None, "credit_balance": balance}
@@ -651,7 +670,15 @@ async def revise_agent_project_files(project_id: str, data: AgentReviseFilesIn, 
         "\nCurrent project files JSON: " + json.dumps({"files": existing_files}, ensure_ascii=False)[:MAX_PROJECT_CHARS]
     )
     try:
-        revised_files = await asyncio.to_thread(generate_project_files, revision_prompt, 8192 if _is_admin_user(user) else 4096)
+        revised_files, usage, provider_name, model_name = await asyncio.to_thread(
+            generate_project_files, revision_prompt, 8192 if _is_admin_user(user) else 4096, True
+        )
+        from routes.ai_credits import record_ai_usage
+        await record_ai_usage(
+            user_id=user["id"], operation_id="revision:" + str(uuid.uuid4()),
+            operation="multi_file_revision", provider=provider_name, model=model_name,
+            usage=usage, project_id=project_id,
+        )
     except Exception:
         await _refund_ai_credits(user, MULTIFILE_REVISION_COST, operation_id, "Multi-file revision failed")
         raise
@@ -704,7 +731,15 @@ async def repair_agent_project(project_id: str, data: AgentRepairIn, user: dict 
         "\nCurrent project files JSON: " + json.dumps({"files": existing_files}, ensure_ascii=False)[:MAX_PROJECT_CHARS]
     )
     try:
-        repaired_files = await asyncio.to_thread(generate_project_files, repair_prompt, 8192 if _is_admin_user(user) else 4096)
+        repaired_files, usage, provider_name, model_name = await asyncio.to_thread(
+            generate_project_files, repair_prompt, 8192 if _is_admin_user(user) else 4096, True
+        )
+        from routes.ai_credits import record_ai_usage
+        await record_ai_usage(
+            user_id=user["id"], operation_id="repair:" + str(uuid.uuid4()),
+            operation="multi_file_repair", provider=provider_name, model=model_name,
+            usage=usage, project_id=project_id,
+        )
     except Exception:
         await _refund_ai_credits(user, MULTIFILE_REVISION_COST, operation_id, "AI project repair failed")
         raise

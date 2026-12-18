@@ -127,7 +127,7 @@ def build_project_architecture_guidance(prompt: str) -> str:
     ) + " Keep UI, domain logic, data access, and configuration separated. Include all imports and configuration needed to build the requested project. Add a README with setup and run instructions. Never place secrets in generated files."
 
 
-def _request_project_json(prompt: str, max_output_tokens: int | None = None) -> str:
+def _request_project_json(prompt: str, max_output_tokens: int | None = None, return_usage: bool = False):
     output_budget = max(2048, min(int(max_output_tokens or get_max_output_tokens()), 8192))
     provider = os.environ.get("AI_PROVIDER", "gemini").strip().lower()
     model = os.environ.get("AI_MODEL", "").strip()
@@ -267,15 +267,25 @@ def _request_project_json(prompt: str, max_output_tokens: int | None = None) -> 
                 )
             raise HTTPException(status_code=502, detail="The AI provider could not complete this project. Check model access and try again.")
         payload = response.json()
+        usage_data = payload.get("usageMetadata") or {}
         if provider == "gemini":
+            usage = {"input_tokens": int(usage_data.get("promptTokenCount", 0) or 0),
+                     "output_tokens": int(usage_data.get("candidatesTokenCount", 0) or 0),
+                     "total_tokens": int(usage_data.get("totalTokenCount", 0) or 0)}
             candidates = payload.get("candidates") or []
             parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
             content = "\n".join(part.get("text", "") for part in parts if isinstance(part, dict))
         else:
             content = payload.get("choices", [{}])[0].get("message", {}).get("content", "")
+            usage_data = payload.get("usage") or {}
+            usage = {"input_tokens": int(usage_data.get("prompt_tokens", 0) or 0),
+                     "output_tokens": int(usage_data.get("completion_tokens", 0) or 0),
+                     "total_tokens": int(usage_data.get("total_tokens", 0) or 0)}
+        if not usage["total_tokens"]:
+            usage["total_tokens"] = usage["input_tokens"] + usage["output_tokens"]
         if not content:
             raise HTTPException(status_code=502, detail="The AI provider returned an empty project.")
-        return content
+        return (content, usage, provider, model) if return_usage else content
     except HTTPException:
         raise
     except requests.Timeout:
@@ -286,7 +296,7 @@ def _request_project_json(prompt: str, max_output_tokens: int | None = None) -> 
         raise HTTPException(status_code=502, detail="The AI provider returned an unreadable response.")
 
 
-def generate_project_files(prompt: str, max_output_tokens: int | None = None) -> Dict[str, str]:
+def generate_project_files(prompt: str, max_output_tokens: int | None = None, return_usage: bool = False):
     """Generate a file map, retrying once when the model violates the file contract."""
     first_error = None
     for attempt in range(2):
@@ -302,7 +312,13 @@ def generate_project_files(prompt: str, max_output_tokens: int | None = None) ->
                 "Include a recognised entry file and every required source file."
             )
         try:
-            return validate_project_files(_request_project_json(retry_prompt, max_output_tokens) if max_output_tokens is not None else _request_project_json(retry_prompt))
+            response = _request_project_json(retry_prompt, max_output_tokens, return_usage=return_usage)
+            if return_usage:
+                raw_content, usage, provider, model = response
+            else:
+                raw_content = response
+            files = validate_project_files(raw_content)
+            return (files, usage, provider, model) if return_usage else files
         except HTTPException as exc:
             if exc.status_code != 502:
                 raise

@@ -67,7 +67,15 @@ async def run_agent_generation_worker():
                     }},
                 )
                 continue
-            files = await asyncio.to_thread(generate_project_files, job["prompt"], job.get("max_output_tokens", 4096))
+            files, usage, provider_name, model_name = await asyncio.to_thread(
+                generate_project_files, job["prompt"], job.get("max_output_tokens", 4096), True
+            )
+            from routes.ai_credits import record_ai_usage
+            await record_ai_usage(
+                user_id=job["user_id"], operation_id="generation:" + str(job_id),
+                operation="multi_file_generation", provider=provider_name, model=model_name,
+                usage=usage,
+            )
             await db.ai_generation_jobs.update_one(
                 {"_id": job_id, "status": "running"},
                 {"$set": {
