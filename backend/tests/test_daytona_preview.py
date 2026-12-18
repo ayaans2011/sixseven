@@ -13,8 +13,9 @@ class FakeSandbox:
     def __init__(self):
         self.writes = []
         self.commands = []
+        self.directories = []
         self.lifecycle = None
-        self.fs = SimpleNamespace(write_text=self._write_text)
+        self.fs = SimpleNamespace(write_text=self._write_text, mkdir=self._mkdir)
         self.process = SimpleNamespace(run=self._run, start=self._start)
         self.ports = SimpleNamespace(
             is_in_use=lambda port: port == daytona_preview.PREVIEW_PORT,
@@ -25,6 +26,9 @@ class FakeSandbox:
 
     def _write_text(self, path, content):
         self.writes.append((path, content))
+
+    def _mkdir(self, path):
+        self.directories.append(path)
 
     def _run(self, command, **kwargs):
         self.commands.append((command, kwargs))
