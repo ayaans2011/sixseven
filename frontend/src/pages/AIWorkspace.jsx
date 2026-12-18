@@ -237,7 +237,7 @@ export default function AIWorkspace() {
     setFiles({});
     setSandboxResult(null);
     setLivePreviewUrl("");
-    setAgentConversation([{ role: "user", content: requestText }, { role: "assistant", content: "I’ll create the project and show each stage here. I’ll run the available isolated checks when they are enabled." }]);
+    setAgentConversation([{ role: "user", content: requestText }, { role: "assistant", content: "I’ll create the project and show each stage. Then you can run the isolated production build and preview, with one automatic repair attempt if the build fails." }]);
     setAgentSteps([
       { label: "Understanding your request", status: "complete", detail: "Your instructions have been received." },
       { label: "Generating project files", status: "running", detail: "The AI provider is creating the project." },
@@ -256,42 +256,8 @@ export default function AIWorkspace() {
         setRemaining(data.remaining_today);
         updateAgentStep("Generating project files", "complete", `${Object.keys(data.project.files || {}).length} project files were generated.`);
         updateAgentStep("Saving the project", "complete", "The project has been saved to your account.");
-        if (sandboxEnabled) {
-          updateAgentStep("Running isolated checks", "running", "Checking source syntax and project configuration in an isolated environment.");
-          try {
-            const checkResponse = await api.post(`/ai/projects/${data.project.id}/sandbox-check`);
-            let parsedOutput = null;
-            try { parsedOutput = JSON.parse(checkResponse.data.result?.output || ""); } catch { /* Keep raw output for diagnostics. */ }
-            const result = { ...checkResponse.data.result, parsedOutput };
-            setSandboxResult(result);
-            if (result.status === "passed") {
-              updateAgentStep("Running isolated checks", "complete", "Source checks passed.");
-              updateAgentStep("Repairing detected issues", "skipped", "No repair was needed.");
-            } else {
-              updateAgentStep("Running isolated checks", "failed", "The checker reported issues. Reviewing a focused repair.");
-              updateAgentStep("Repairing detected issues", "running", "Asking the AI to correct the reported source issues.");
-              const issueText = String(result.output || "The isolated source checker reported a failure. Review and correct syntax or configuration issues.").slice(0, 7000);
-              const repairResponse = await api.post(`/ai/projects/${data.project.id}/repair`, {
-                instruction: "Automatically fix the source-check failures. Preserve all existing features, page content, responsive behavior, and working interactions. Make the smallest safe changes needed.",
-                error_message: issueText,
-              });
-              const repairedFiles = repairResponse.data.files || {};
-              await api.put(`/ai/projects/${data.project.id}/files`, { files: repairedFiles });
-              setFiles(repairedFiles);
-              setActiveFile(Object.keys(repairedFiles).sort()[0] || "");
-              setSandboxResult({ ...result, status: "repair_proposed", repair_saved: true });
-              updateAgentStep("Repairing detected issues", "complete", "The AI repair was saved. A second isolated check is not run automatically because this server currently limits sandbox checks.");
-              updateAgentStep("Running isolated checks", "warning", "Repair saved; verification is still required.");
-            }
-          } catch (checkError) {
-            const detail = formatApiErrorDetail(checkError.response?.data?.detail) || "The isolated check or repair request could not complete.";
-            updateAgentStep("Running isolated checks", "failed", detail);
-            updateAgentStep("Repairing detected issues", "failed", "The automatic repair could not be completed or saved.");
-          }
-        } else {
-          updateAgentStep("Running isolated checks", "skipped", "Isolated checks are not enabled on this server.");
-          updateAgentStep("Repairing detected issues", "skipped", "Automatic repair requires an available isolated-check result.");
-        }
+        updateAgentStep("Running isolated checks", "skipped", "The global sandbox checker is not triggered automatically. Use Run live preview for a per-user production build check.");
+        updateAgentStep("Repairing detected issues", "skipped", "Automatic build repair runs when the live preview production build reports an error.");
         updateAgentStep("Ready for preview", "complete", "Your project is ready. Start a live preview when you want to run it.");
         setAgentConversation((current) => [...current, {
           role: "assistant",
