@@ -30,6 +30,8 @@ MAX_GENERATIONS_PER_DAY = 5
 MAX_REVISIONS_PER_DAY = 5
 MAX_HTML_CHARS = 400_000
 MAX_REVISION_INPUT_CHARS = 60_000
+MAX_SANDBOX_RUNS_PER_USER_PER_DAY = 1
+MAX_SANDBOX_RUNS_GLOBAL_PER_DAY = 1
 
 
 class GenerateWebsiteIn(BaseModel):
@@ -636,8 +638,11 @@ async def sandbox_check_agent_project(project_id: str, user: dict = Depends(get_
         "user_id": user["id"],
         "created_at": {"$gte": day_start},
     })
-    if runs_today >= 1:
-        raise HTTPException(status_code=429, detail="Daily isolated-check limit reached (1 run). Try again tomorrow.")
+    global_runs_today = await db.ai_sandbox_runs.count_documents({
+        "created_at": {"$gte": day_start},
+    })
+    if runs_today >= MAX_SANDBOX_RUNS_PER_USER_PER_DAY or global_runs_today >= MAX_SANDBOX_RUNS_GLOBAL_PER_DAY:
+        raise HTTPException(status_code=429, detail="The daily isolated-check limit has been reached. Try again tomorrow.")
 
     try:
         files = validate_project_files(json.dumps({"files": project.get("files", {})}, ensure_ascii=False))
@@ -668,4 +673,20 @@ async def sandbox_check_agent_project(project_id: str, user: dict = Depends(get_
         "title": project.get("title", "Untitled project"),
         "result": result,
         "remaining_today": 0,
+    }
+
+
+@router.get("/agent/sandbox-status")
+async def get_agent_sandbox_status(user: dict = Depends(get_current_user)):
+    """Report whether the optional sandbox feature is enabled; never creates resources."""
+    enabled = (
+        os.environ.get("ZEROAXIS_SANDBOX_ENABLED", "").strip().lower() in {"1", "true", "yes"}
+        and bool(os.environ.get("RENDER_API_KEY", "").strip())
+        and bool(os.environ.get("RENDER_WORKSPACE_ID", "").strip())
+    )
+    return {
+        "enabled": enabled,
+        "daily_limit": MAX_SANDBOX_RUNS_PER_USER_PER_DAY,
+        "message": "Isolated source checks only; no live preview or deployment." if enabled
+            else "Isolated checks are not enabled on this server.",
     }
