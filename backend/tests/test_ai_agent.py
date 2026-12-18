@@ -285,3 +285,30 @@ def test_aicredits_model_not_found_returns_configuration_error(monkeypatch):
         ai_agent._request_project_json("Create a small website")
     assert exc.value.status_code == 503
     assert "AICREDITS_MODEL" in exc.value.detail
+
+
+def test_validate_project_files_accepts_larger_multi_file_project():
+    files = {"index.html": "<html></html>"}
+    files.update({f"src/component_{i}.tsx": f"export default function C{i}() {{ return null; }}" for i in range(1, 50)})
+    result = validate_project_files(json.dumps({"files": files}))
+    assert len(result) == 50
+
+
+def test_validate_project_files_accepts_common_framework_and_config_files():
+    result = validate_project_files(json.dumps({"files": {
+        "package.json": '{"scripts":{"build":"vite build"}}',
+        "index.html": "<div id='root'></div>",
+        "vite.config.ts": "export default {}",
+        "src/App.vue": "<template><main>Hello</main></template>",
+        ".gitignore": "node_modules\\n",
+        "Dockerfile": "FROM node:22",
+    }}))
+    assert "src/App.vue" in result
+    assert "Dockerfile" in result
+
+
+def test_architecture_guidance_selects_requested_framework():
+    from services.ai_agent import build_project_architecture_guidance
+    guidance = build_project_architecture_guidance("Build a FastAPI backend with routers and services")
+    assert "FastAPI" in guidance
+    assert "routers" in guidance
