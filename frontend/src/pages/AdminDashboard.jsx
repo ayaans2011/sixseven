@@ -1025,11 +1025,40 @@ function CouponsAdmin() {
   </div>;
 }
 
+function AIAnalytics() {
+  const [data, setData] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const load = async () => {
+    setBusy(true);
+    try { const response = await api.get("/ai/credits/admin/overview"); setData(response.data); }
+    catch (error) { toast.error(formatApiErrorDetail(error.response?.data?.detail) || "Could not load AI analytics."); }
+    finally { setBusy(false); }
+  };
+  useEffect(() => { load(); }, []);
+  const money = (value) => value == null ? "Not available" : "₹" + Number(value).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+  const f = data?.financials || {};
+  const u = data?.usage || {};
+  return <div>
+    <div className="flex justify-between items-center gap-3"><h2 className="font-serif text-2xl font-bold">AI billing & usage</h2><button className="zx-btn-outline" onClick={load} disabled={busy}>{busy ? "Refreshing…" : "Refresh"}</button></div>
+    <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-4">
+      {[["Verified revenue",money(f.verified_topup_revenue_inr)],["Estimated provider cost",money(f.provider_cost_estimate_inr)],["Estimated gross margin",money(f.gross_margin_estimate_inr)],["Total tokens",Number(u.total_tokens||0).toLocaleString("en-IN")],["Input tokens",Number(u.input_tokens||0).toLocaleString("en-IN")],["Output tokens",Number(u.output_tokens||0).toLocaleString("en-IN")],["Credits charged",Number(f.credits_charged||0).toLocaleString("en-IN")],["Credits refunded",Number(f.credits_refunded||0).toLocaleString("en-IN")]].map(([label,value]) => <div className="zx-card" key={label}><div className="text-xs uppercase text-[#6B7280]">{label}</div><div className="font-serif text-xl font-bold mt-2">{value}</div></div>)}
+    </div>
+    <div className="zx-card mt-4 text-sm"><b>Cost estimate notice</b><p className="text-[#4B5563] mt-1">Provider cost uses the configured blended per-million-token rate plus GST. It is an estimate, not an invoice or audited profit. Operations without provider usage metadata are excluded.</p><p className="text-xs text-[#6B7280] mt-2">Metered: {u.metered_operations||0} · Missing usage: {u.usage_metadata_missing||0} · Pending top-ups: {f.pending_topup_count||0} · Failed: {f.failed_topup_count||0}</p></div>
+    <h3 className="font-semibold mt-6 mb-2">Generated projects</h3>
+    <div className="overflow-x-auto"><table className="zx-table"><thead><tr><th>Project</th><th>Customer ID</th><th>Type</th><th>Files</th><th>Prompt summary</th></tr></thead><tbody>{(data?.generated_projects||[]).map(p=><tr key={p.id}><td>{p.title}</td><td>{p.user_id}</td><td>{p.project_type}</td><td>{p.file_count}</td><td className="max-w-xs whitespace-normal text-xs">{p.prompt_summary}</td></tr>)}{!data?.generated_projects?.length&&<tr><td colSpan="5">No projects yet.</td></tr>}</tbody></table></div>
+    <h3 className="font-semibold mt-6 mb-2">Provider usage</h3>
+    <div className="overflow-x-auto"><table className="zx-table"><thead><tr><th>Operation</th><th>Provider / model</th><th>Input</th><th>Output</th><th>Total</th><th>Cost incl. GST</th><th>Status</th></tr></thead><tbody>{(data?.provider_usage||[]).map((p,i)=><tr key={p.operation_id||i}><td>{p.operation}</td><td>{p.provider} / {p.model}</td><td>{p.input_tokens}</td><td>{p.output_tokens}</td><td>{p.total_tokens}</td><td>{money(p.cost_inc_gst_inr)}</td><td>{p.cost_status}</td></tr>)}</tbody></table></div>
+    <h3 className="font-semibold mt-6 mb-2">AI credit payments</h3>
+    <div className="overflow-x-auto"><table className="zx-table"><thead><tr><th>Customer ID</th><th>Order</th><th>Amount</th><th>Status</th><th>Transaction</th></tr></thead><tbody>{(data?.payments||[]).map((p,i)=><tr key={p.order_id||i}><td>{p.customer_id}</td><td>{p.order_id}</td><td>{money(p.amount_inr)}</td><td>{p.status}</td><td>{p.transaction_reference||"—"}</td></tr>)}</tbody></table></div>
+  </div>;
+}
+
 export default function AdminDashboard() {
   const { user, logout } = useAuth();
   const links = [
     { to: "/admin", label: "Dashboard", icon: LayoutDashboard, end: true },
     { to: "/admin/ai-testing", label: "AI Testing", icon: Sparkles },
+    { to: "/admin/ai-analytics", label: "AI Billing & Usage", icon: BarChart3 },
     { to: "/admin/customers", label: "Customers", icon: Users },
     { to: "/admin/enquiries", label: "Enquiries", icon: FileText },
     { to: "/admin/support", label: "Support Tickets", icon: MessageCircle },
@@ -1070,6 +1099,7 @@ export default function AdminDashboard() {
           <Routes>
             <Route index element={<Dash />} />
             <Route path="ai-testing" element={<AIWorkspace adminTesting />} />
+            <Route path="ai-analytics" element={<AIAnalytics />} />
             <Route path="customers" element={<Customers />} />
             <Route path="enquiries" element={<Enquiries />} />
             <Route path="support" element={<SupportTicketsAdmin />} />
