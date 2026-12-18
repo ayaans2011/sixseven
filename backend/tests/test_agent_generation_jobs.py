@@ -21,7 +21,13 @@ class FakeCollection:
         self.inserted.append(document)
         return SimpleNamespace(inserted_id=ObjectId())
 
-    async def find_one(self, *_args, **_kwargs):
+    async def find_one(self, query=None, *_args, **_kwargs):
+        if not self.document:
+            return None
+        query = query or {}
+        for key in ("user_id", "_id", "project_type"):
+            if key in query and self.document.get(key) != query[key]:
+                return None
         return self.document
 
 
