@@ -859,5 +859,6 @@ async def create_agent_project_preview(project_id: str, user: dict = Depends(get
         "build_status": result.get("build_status", "not_applicable"),
         "backend_url": result.get("backend_url"),
         "backend_status": result.get("backend_status", "not_detected"),
+        "api_proxy_status": result.get("api_proxy_status", "not_needed"),
         "message": "This preview runs in an isolated sandbox and expires automatically.",
     }
