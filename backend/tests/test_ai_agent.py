@@ -51,3 +51,28 @@ def test_validate_project_files_accepts_go_project():
         "main.go": "package main",
     }}))
     assert "main.go" in result
+
+
+
+def test_validate_project_files_accepts_json_with_provider_preamble():
+    raw = 'Here is the project JSON:\\n{"files":{"index.html":"<html></html>"}}'
+    assert "index.html" in validate_project_files(raw)
+
+
+def test_validate_project_files_rejects_json_without_files_object():
+    with pytest.raises(HTTPException) as exc:
+        validate_project_files('{"message":"done"}')
+    assert exc.value.status_code == 502
+
+
+def test_generate_project_files_retries_invalid_provider_output(monkeypatch):
+    import services.ai_agent as ai_agent
+
+    responses = iter([
+        "I created your project! this is not valid JSON",
+        '{"files":{"index.html":"<html><body>Recovered</body></html>"}}',
+    ])
+    monkeypatch.setattr(ai_agent, "_request_project_json", lambda prompt: next(responses))
+    result = ai_agent.generate_project_files("Create a simple website with a home page.")
+    assert "index.html" in result
+    assert "Recovered" in result["index.html"]
