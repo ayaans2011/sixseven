@@ -80,7 +80,7 @@ export function getStaticPreviewBlocker(files) {
   const entries = Object.entries(files || {});
   const entry = entries.find(([name]) => name === "index.html") || entries.find(([name]) => name.endsWith("/index.html"));
   if (!entry) {
-    const packageEntry = entries.find(([name]) => /(^|\\/)package\\.json$/.test(name));
+    const packageEntry = entries.find(([name]) => /(^|\/)package\.json$/.test(name));
     if (packageEntry) return "This project uses a JavaScript framework. It does not need a static index.html preview here. Select Run live preview to install its dependencies, build it, and start the app in an isolated sandbox.";
     return "No index.html entry page was found. Add an HTML entry page or open the source files.";
   }
