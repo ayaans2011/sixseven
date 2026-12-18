@@ -15,6 +15,34 @@ from services.design_system import format_design_guidance
 MAX_PROJECT_FILES = 30
 MAX_FILE_CHARS = 80_000
 MAX_PROJECT_CHARS = 600_000
+
+
+def get_max_output_tokens(default: int = 8192) -> int:
+    """Read a bounded output-token budget so large projects are not silently truncated."""
+    raw = os.environ.get("AI_MAX_OUTPUT_TOKENS", str(default)).strip()
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        value = default
+    return max(1024, min(value, 16000))
+
+
+def resolve_provider_model(provider: str, legacy_model: str = "") -> str:
+    """Resolve provider-specific model settings without letting AI_MODEL override AICredits."""
+    if provider == "aicredits":
+        configured = os.environ.get("AICREDITS_MODEL", "").strip()
+        # Migrate the earlier incorrect model ID to the catalogue's canonical ID.
+        if configured == "qwen/qwen3-coder-480b":
+            configured = "qwen/qwen3-coder"
+        return configured or "qwen/qwen3-coder"
+    return legacy_model
+
+
+def groq_fallback_enabled() -> bool:
+    """Paid/alternate-provider fallback is opt-in to avoid surprise usage."""
+    return os.environ.get("AI_ALLOW_GROQ_FALLBACK", "").strip().lower() in {"1", "true", "yes"}
+
+
 ALLOWED_SUFFIXES = {".html", ".css", ".js", ".jsx", ".ts", ".tsx", ".json", ".md", ".svg", ".txt", ".py", ".toml", ".yaml", ".yml", ".xml", ".ini", ".cfg", ".go", ".java", ".kt", ".swift", ".rs", ".c", ".h", ".cpp", ".hpp", ".cs", ".php", ".rb", ".sql", ".mod", ".gradle", ".properties"}
 BLOCKED_NAMES = {".env", ".env.local", ".env.production", "id_rsa", "id_ed25519"}
 
@@ -129,7 +157,7 @@ def _request_project_json(prompt: str) -> str:
             request_body = {"model": model, "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": prompt},
-            ], "temperature": 0.1, "max_completion_tokens": 2500,
+            ], "temperature": 0.1, "max_completion_tokens": get_max_output_tokens(),
                 "response_format": {"type": "json_object"}}
             # Do not immediately retry rate-limited requests: each retry consumes
             # more provider capacity and can turn a temporary 429 into repeated failures.
@@ -158,7 +186,7 @@ def _request_project_json(prompt: str) -> str:
                     )
         else:
             raise HTTPException(status_code=500, detail="Unsupported AI_PROVIDER.")
-        if provider == "aicredits" and (response.status_code == 429 or response.status_code >= 500):
+        if provider == "aicredits" and groq_fallback_enabled() and (response.status_code == 429 or response.status_code >= 500):
             groq_key = os.environ.get("GROQ_API_KEY", "").strip()
             if groq_key:
                 import logging
@@ -182,6 +210,16 @@ def _request_project_json(prompt: str) -> str:
             import logging
             logging.getLogger(__name__).error("Agent provider error: provider=%s model=%s status=%s message=%s",
                                               provider, model, response.status_code, str(message)[:200])
+            if provider == "aicredits" and response.status_code == 400:
+                raise HTTPException(status_code=502, detail="AICredits rejected the request parameters. Check that the selected model supports chat completions and the configured generation options.")
+            if provider == "aicredits" and response.status_code == 401:
+                raise HTTPException(status_code=503, detail="AICredits rejected the API key. Check AICREDITS_API_KEY in the backend environment.")
+            if provider == "aicredits" and response.status_code == 402:
+                raise HTTPException(status_code=402, detail="AICredits wallet balance or API-key budget is exhausted. Check the AICredits dashboard before retrying.")
+            if provider == "aicredits" and response.status_code == 403:
+                raise HTTPException(status_code=403, detail="This AICredits API key is not permitted to use the configured model. Check the key's allowed-model settings.")
+            if provider == "aicredits" and response.status_code == 404:
+                raise HTTPException(status_code=503, detail=f"AICredits model '{model}' is unavailable. Set AICREDITS_MODEL to an active chat model ID from https://api.aicredits.in/v1/models.")
             if response.status_code == 429:
                 retry_after = response.headers.get("Retry-After", "60")
                 try:
