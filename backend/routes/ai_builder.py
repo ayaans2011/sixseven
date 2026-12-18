@@ -22,7 +22,7 @@ from security import get_current_user, audit_log
 from services.ai_agent import MAX_PROJECT_CHARS, generate_project_files, get_max_output_tokens, groq_fallback_enabled, resolve_provider_model, validate_project_files
 from services.agent_planner import create_agent_plan
 from services.render_sandbox import SandboxNotConfigured, run_project_checks
-from services.daytona_preview import DaytonaNotConfigured, DaytonaPreviewError, create_daytona_preview
+from services.daytona_preview import DaytonaBuildError, DaytonaNotConfigured, DaytonaPreviewError, create_daytona_preview
 from services.visual_inspector import analyze_screenshot
 
 router = APIRouter(prefix="/api/ai", tags=["ai-builder"])
@@ -819,6 +819,9 @@ async def create_agent_project_preview(project_id: str, user: dict = Depends(get
         )
     except DaytonaNotConfigured as exc:
         raise HTTPException(status_code=503, detail=str(exc))
+    except DaytonaBuildError as exc:
+        logger.warning("Daytona project build failed for project_id=%s: %s", project_id, str(exc)[:300])
+        raise HTTPException(status_code=409, detail=str(exc))
     except DaytonaPreviewError as exc:
         logger.warning("Daytona preview failed for project_id=%s: %s", project_id, str(exc)[:300])
         raise HTTPException(status_code=502, detail=str(exc))
