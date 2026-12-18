@@ -42,9 +42,10 @@ async def test_agent_revision_generates_proposal_from_existing_files(monkeypatch
     captured = {}
 
     monkeypatch.setattr(ai_builder, "get_db", lambda: db)
-    monkeypatch.setattr(ai_builder, "generate_project_files", lambda prompt: captured.setdefault("prompt", prompt) or {
-        "index.html": "<html><body>Shop with pricing</body></html>",
-    })
+    def fake_generate(prompt):
+        captured["prompt"] = prompt
+        return {"index.html": "<html><body>Shop with pricing</body></html>"}
+    monkeypatch.setattr(ai_builder, "generate_project_files", fake_generate)
     async def fake_audit(*_args, **_kwargs):
         return None
     monkeypatch.setattr(ai_builder, "audit_log", fake_audit)
