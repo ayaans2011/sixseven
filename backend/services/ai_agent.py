@@ -14,7 +14,7 @@ from fastapi import HTTPException
 MAX_PROJECT_FILES = 30
 MAX_FILE_CHARS = 80_000
 MAX_PROJECT_CHARS = 600_000
-ALLOWED_SUFFIXES = {".html", ".css", ".js", ".jsx", ".ts", ".tsx", ".json", ".md", ".svg", ".txt", ".py", ".toml", ".yaml", ".yml", ".xml", ".ini", ".cfg", ".go", ".java", ".kt", ".swift", ".rs", ".c", ".h", ".cpp", ".hpp", ".cs", ".php", ".rb", ".sql"}
+ALLOWED_SUFFIXES = {".html", ".css", ".js", ".jsx", ".ts", ".tsx", ".json", ".md", ".svg", ".txt", ".py", ".toml", ".yaml", ".yml", ".xml", ".ini", ".cfg", ".go", ".java", ".kt", ".swift", ".rs", ".c", ".h", ".cpp", ".hpp", ".cs", ".php", ".rb", ".sql", ".mod", ".gradle", ".properties"}
 BLOCKED_NAMES = {".env", ".env.local", ".env.production", "id_rsa", "id_ed25519"}
 
 
