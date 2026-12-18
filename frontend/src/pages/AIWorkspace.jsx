@@ -149,6 +149,8 @@ export default function AIWorkspace() {
   const [project, setProject] = useState(null);
   const [projects, setProjects] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [agentSteps, setAgentSteps] = useState([]);
+  const [agentConversation, setAgentConversation] = useState([]);
   const [opening, setOpening] = useState(false);
   const [remaining, setRemaining] = useState(5);
   const [showCode, setShowCode] = useState(false);
@@ -175,6 +177,15 @@ export default function AIWorkspace() {
   const [sandboxResult, setSandboxResult] = useState(null);
   const [livePreviewUrl, setLivePreviewUrl] = useState("");
   const [livePreviewLoading, setLivePreviewLoading] = useState(false);
+
+  const updateAgentStep = (label, status, detail = "") => {
+    setAgentSteps((current) => {
+      const exists = current.some((step) => step.label === label);
+      return exists
+        ? current.map((step) => step.label === label ? { ...step, status, detail } : step)
+        : [...current, { label, status, detail }];
+    });
+  };
 
   const previewDocument = useMemo(() => makeStaticPreview(files), [files]);
   const previewBlocker = useMemo(() => getStaticPreviewBlocker(files), [files]);
@@ -218,29 +229,91 @@ export default function AIWorkspace() {
       toast.error(`Describe your project in at least ${minimum} characters.`);
       return;
     }
+    const requestText = prompt.trim();
     setLoading(true);
     setProject(null);
     setFiles({});
     setSandboxResult(null);
     setLivePreviewUrl("");
+    setAgentConversation([{ role: "user", content: requestText }, { role: "assistant", content: "I’ll create the project and show each stage here. I’ll run the available isolated checks when they are enabled." }]);
+    setAgentSteps([
+      { label: "Understanding your request", status: "complete", detail: "Your instructions have been received." },
+      { label: "Generating project files", status: "running", detail: "The AI provider is creating the project." },
+      { label: "Saving the project", status: "pending", detail: "Waiting for generated files." },
+      { label: "Running isolated checks", status: "pending", detail: "Waiting for generation to finish." },
+      { label: "Repairing detected issues", status: "pending", detail: "Only used if checks report errors." },
+      { label: "Ready for preview", status: "pending", detail: "Waiting for the build workflow." },
+    ]);
     try {
       if (mode === "multi_file") {
-        const { data } = await api.post("/ai/agent/generate", { prompt: prompt.trim(), title: title.trim() || undefined });
-        setProject({ ...data.project, project_type: "multi_file" });
+        const { data } = await api.post("/ai/agent/generate", { prompt: requestText, title: title.trim() || undefined });
+        const generatedProject = { ...data.project, project_type: "multi_file" };
+        setProject(generatedProject);
         setFiles(data.project.files || {});
         setActiveFile(Object.keys(data.project.files || {})[0] || "");
         setRemaining(data.remaining_today);
-        toast.success("Your multi-file project has been generated.");
+        updateAgentStep("Generating project files", "complete", `${Object.keys(data.project.files || {}).length} project files were generated.`);
+        updateAgentStep("Saving the project", "complete", "The project has been saved to your account.");
+        if (sandboxEnabled) {
+          updateAgentStep("Running isolated checks", "running", "Checking source syntax and project configuration in an isolated environment.");
+          try {
+            const checkResponse = await api.post(`/ai/projects/${data.project.id}/sandbox-check`);
+            let parsedOutput = null;
+            try { parsedOutput = JSON.parse(checkResponse.data.result?.output || ""); } catch { /* Keep raw output for diagnostics. */ }
+            const result = { ...checkResponse.data.result, parsedOutput };
+            setSandboxResult(result);
+            if (result.status === "passed") {
+              updateAgentStep("Running isolated checks", "complete", "Source checks passed.");
+              updateAgentStep("Repairing detected issues", "skipped", "No repair was needed.");
+            } else {
+              updateAgentStep("Running isolated checks", "failed", "The checker reported issues. Reviewing a focused repair.");
+              updateAgentStep("Repairing detected issues", "running", "Asking the AI to correct the reported source issues.");
+              const issueText = String(result.output || "The isolated source checker reported a failure. Review and correct syntax or configuration issues.").slice(0, 7000);
+              const repairResponse = await api.post(`/ai/projects/${data.project.id}/repair`, {
+                instruction: "Automatically fix the source-check failures. Preserve all existing features, page content, responsive behavior, and working interactions. Make the smallest safe changes needed.",
+                error_message: issueText,
+              });
+              const repairedFiles = repairResponse.data.files || {};
+              await api.put(`/ai/projects/${data.project.id}/files`, { files: repairedFiles });
+              setFiles(repairedFiles);
+              setActiveFile(Object.keys(repairedFiles).sort()[0] || "");
+              setSandboxResult({ ...result, status: "repair_proposed", repair_saved: true });
+              updateAgentStep("Repairing detected issues", "complete", "The AI repair was saved. A second isolated check is not run automatically because this server currently limits sandbox checks.");
+              updateAgentStep("Running isolated checks", "warning", "Repair saved; verification is still required.");
+            }
+          } catch (checkError) {
+            updateAgentStep("Running isolated checks", "failed", formatApiErrorDetail(checkError.response?.data?.detail) || "The isolated check or repair request could not complete.");
+            updateAgentStep("Repairing detected issues", "skipped", "No verified repair was saved.");
+          }
+        } else {
+          updateAgentStep("Running isolated checks", "skipped", "Isolated checks are not enabled on this server.");
+          updateAgentStep("Repairing detected issues", "skipped", "Automatic repair requires an available isolated-check result.");
+        }
+        updateAgentStep("Ready for preview", "complete", "Your project is ready. Start a live preview when you want to run it.");
+        setAgentConversation((current) => [...current, {
+          role: "assistant",
+          content: "The project generation workflow has finished. Open the activity steps above to see what passed, what was repaired, and what still needs verification.",
+        }]);
+        toast.success("Your multi-file project workflow has finished.");
       } else {
-        const { data } = await api.post("/ai/generate", { prompt: prompt.trim(), title: title.trim() || undefined });
+        const { data } = await api.post("/ai/generate", { prompt: requestText, title: title.trim() || undefined });
         setProject({ ...data.project, project_type: "html" });
         setEditedHtml(data.project.html || "");
         setRemaining(data.remaining_today);
+        updateAgentStep("Generating project files", "complete", "The website HTML was generated.");
+        updateAgentStep("Saving the project", "complete", "The website has been saved to your account.");
+        updateAgentStep("Running isolated checks", "skipped", "The isolated source checker is available for multi-file projects.");
+        updateAgentStep("Repairing detected issues", "skipped", "No isolated-check failure was available.");
+        updateAgentStep("Ready for preview", "complete", "Your website is ready to preview.");
+        setAgentConversation((current) => [...current, { role: "assistant", content: "Your website is ready. You can preview it, view the code, or ask for changes using the AI revision panel." }]);
         toast.success("Your website has been generated.");
       }
       await loadProjects();
     } catch (error) {
-      toast.error(formatApiErrorDetail(error.response?.data?.detail) || "Generation failed.");
+      const message = formatApiErrorDetail(error.response?.data?.detail) || "Generation failed.";
+      updateAgentStep("Generating project files", "failed", message);
+      setAgentConversation((current) => [...current, { role: "assistant", content: `I couldn't finish this request: ${message}` }]);
+      toast.error(message);
     } finally { setLoading(false); }
   };
 
@@ -494,6 +567,40 @@ export default function AIWorkspace() {
           <h1 className="font-serif text-3xl md:text-4xl font-bold mb-2">Build beyond a single HTML page.</h1>
           <p className="text-gray-600 max-w-2xl">Generate a multi-file project, edit its source files, preview its static entry page, and export the complete project.</p>
         </div>
+
+        {agentSteps.length > 0 && (
+          <section className="mb-5 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(280px,0.85fr)] gap-4" aria-live="polite" data-testid="ai-agent-conversation">
+            <div className="rounded-xl border border-[#E5E7EB] bg-white p-4 md:p-5 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div><h2 className="font-semibold text-sm">ZEROAXIS AI conversation</h2><p className="text-xs text-gray-500 mt-1">Your request and the agent’s latest response.</p></div>
+                <span className="text-[11px] rounded-full bg-blue-50 text-[#00509E] px-2 py-1">{loading ? "Working" : "Run summary"}</span>
+              </div>
+              <div className="space-y-3 max-h-56 overflow-y-auto">
+                {agentConversation.map((message, index) => (
+                  <div key={index} className={`flex ${message.role === "user" ? "justify-end" : "justify-start"}`}>
+                    <div className={`max-w-[92%] rounded-xl px-3 py-2 text-sm whitespace-pre-wrap ${message.role === "user" ? "bg-[#00509E] text-white" : "bg-[#F3F5F8] text-[#182033]"}`}>
+                      <div className="text-[10px] font-semibold uppercase tracking-wide opacity-70 mb-1">{message.role === "user" ? "You" : "ZEROAXIS AI"}</div>
+                      {message.content}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="rounded-xl border border-[#E5E7EB] bg-white p-4 md:p-5">
+              <div className="flex items-center justify-between gap-3 mb-3"><h2 className="font-semibold text-sm">Live activity</h2><span className="text-[11px] text-gray-500">{agentSteps.filter((step) => step.status === "complete").length}/{agentSteps.length} complete</span></div>
+              <ol className="space-y-3">
+                {agentSteps.map((step, index) => (
+                  <li key={step.label} className="flex items-start gap-3">
+                    <span className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${step.status === "complete" ? "bg-emerald-100 text-emerald-700" : step.status === "running" ? "bg-blue-100 text-blue-700" : step.status === "failed" ? "bg-red-100 text-red-700" : step.status === "warning" ? "bg-amber-100 text-amber-800" : "bg-gray-100 text-gray-500"}`}>
+                      {step.status === "complete" ? "✓" : step.status === "running" ? <Loader2 size={13} className="animate-spin" /> : step.status === "failed" ? "!" : step.status === "warning" ? "!" : step.status === "skipped" ? "–" : index + 1}
+                    </span>
+                    <div className="min-w-0"><div className="text-xs font-semibold">{step.label}</div>{step.detail && <p className="text-[11px] text-gray-500 mt-0.5">{step.detail}</p>}</div>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          </section>
+        )}
 
         <div className="grid grid-cols-1 xl:grid-cols-[350px_minmax(0,1fr)] gap-5 items-start">
           <aside className="space-y-4">
