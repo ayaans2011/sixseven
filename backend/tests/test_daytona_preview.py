@@ -149,3 +149,16 @@ def test_daytona_preview_stops_and_cleans_up_when_production_build_fails(monkeyp
 
     assert any(command == "npm run build" for command, _ in sandbox.commands)
     assert sandbox.id in client.deleted
+
+
+def test_daytona_preview_accepts_project_over_previous_file_limit():
+    files = {"index.html": "<html></html>"}
+    files.update({f"src/component_{i}.tsx": "export default function C(){return null}" for i in range(1, 40)})
+    daytona_preview._validate_files(files)
+
+
+def test_daytona_preview_rejects_project_above_new_file_limit():
+    files = {"index.html": "<html></html>"}
+    files.update({f"src/component_{i}.tsx": "x" for i in range(1, 52)})
+    with pytest.raises(daytona_preview.DaytonaPreviewError, match="invalid number of files"):
+        daytona_preview._validate_files(files)
