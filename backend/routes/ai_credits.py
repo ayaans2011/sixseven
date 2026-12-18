@@ -172,6 +172,41 @@ async def _zap_post(path: str, payload: dict):
         raise HTTPException(status_code=502, detail="Could not contact the payment provider.")
 
 
+async def record_ai_usage(user_id: str, operation_id: str, operation: str, provider: str, model: str, usage: dict, project_id: str | None = None):
+    """Persist provider-reported token usage and a configurable estimated provider cost."""
+    db = get_db()
+    input_tokens = max(0, int(usage.get("input_tokens", 0) or 0))
+    output_tokens = max(0, int(usage.get("output_tokens", 0) or 0))
+    total_tokens = max(0, int(usage.get("total_tokens", 0) or 0)) or input_tokens + output_tokens
+    if total_tokens <= 0:
+        await db.ai_provider_usage.update_one(
+            {"operation_id": operation_id},
+            {"$setOnInsert": {"operation_id": operation_id, "user_id": user_id,
+             "operation": operation, "provider": provider, "model": model,
+             "input_tokens": input_tokens, "output_tokens": output_tokens,
+             "total_tokens": 0, "cost_status": "usage_metadata_missing", "created_at": _now()}},
+            upsert=True,
+        )
+        return
+    # This is an operator-configured blended estimate, not a provider invoice.
+    rate = Decimal(os.environ.get("AI_PROVIDER_COST_PER_MILLION_INR", "80.05"))
+    gst_rate = Decimal(os.environ.get("AI_PROVIDER_GST_RATE", "18"))
+    cost_ex = (Decimal(total_tokens) * rate / Decimal(1_000_000)).quantize(Decimal("0.000001"))
+    gst = (cost_ex * gst_rate / Decimal(100)).quantize(Decimal("0.000001"))
+    await db.ai_provider_usage.update_one(
+        {"operation_id": operation_id},
+        {"$setOnInsert": {
+            "operation_id": operation_id, "user_id": user_id, "project_id": project_id,
+            "operation": operation, "provider": provider, "model": model,
+            "input_tokens": input_tokens, "output_tokens": output_tokens,
+            "total_tokens": total_tokens, "cost_ex_gst_inr": float(cost_ex),
+            "gst_inr": float(gst), "cost_inc_gst_inr": float(cost_ex + gst),
+            "cost_status": "estimated_from_configured_blended_rate", "created_at": _now(),
+        }},
+        upsert=True,
+    )
+
+
 def _payments_enabled():
     return os.environ.get("AI_CREDIT_PAYMENTS_ENABLED", "").strip().lower() in {"1", "true", "yes"}
 
