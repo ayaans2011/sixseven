@@ -181,19 +181,29 @@ export default function AIWorkspace() {
   };
 
   const reviseWithAI = async () => {
-    if (!project?.id || project.project_type !== "html" || revisionInstruction.trim().length < 10) {
-      toast.error("AI revision is currently available for HTML projects. Describe at least 10 characters.");
+    if (!project?.id || revisionInstruction.trim().length < 10) {
+      toast.error("Describe the changes in at least 10 characters.");
       return;
     }
     setRevising(true);
     try {
-      const { data } = await api.post(`/ai/projects/${project.id}/revise`, { instruction: revisionInstruction.trim() });
-      setProject({ ...data.project, project_type: "html" });
-      setEditedHtml(data.project.html);
-      setRevisionsRemaining(data.remaining_today);
-      setRevisionInstruction("");
+      if (project.project_type === "multi_file") {
+        const { data } = await api.post(`/ai/projects/${project.id}/revise-files`, { instruction: revisionInstruction.trim() });
+        setFiles(data.files || {});
+        setActiveFile(Object.keys(data.files || {}).sort()[0] || "");
+        setShowCode(true);
+        setRevisionsRemaining(data.remaining_today);
+        setRevisionInstruction("");
+        toast.success("AI revision proposal ready. Review the files and save to apply it.");
+      } else {
+        const { data } = await api.post(`/ai/projects/${project.id}/revise`, { instruction: revisionInstruction.trim() });
+        setProject({ ...data.project, project_type: "html" });
+        setEditedHtml(data.project.html);
+        setRevisionsRemaining(data.remaining_today);
+        setRevisionInstruction("");
+        toast.success("Your website has been updated.");
+      }
       await loadProjects();
-      toast.success("Your website has been updated.");
     } catch (error) {
       toast.error(formatApiErrorDetail(error.response?.data?.detail) || "AI revision failed.");
     } finally { setRevising(false); }
@@ -293,7 +303,7 @@ export default function AIWorkspace() {
         <div className="mb-6">
           <p className="text-xs font-semibold tracking-[0.16em] text-[#00509E] uppercase mb-2">AI app and website builder</p>
           <h1 className="font-serif text-3xl md:text-4xl font-bold mb-2">Build beyond a single HTML page.</h1>
-          <p className="text-gray-600 max-w-2xl">Generate a multi-file project, edit its source files, preview its static entry page, and export the complete project.</p>
+          <p className="text-gray-600 max-w-2xl">Generate a multi-file project, request AI revisions across files, edit source code, preview static entry pages, and export the complete project.</p>
         </div>
 
         <div className="grid grid-cols-1 xl:grid-cols-[350px_minmax(0,1fr)] gap-5 items-start">
@@ -348,7 +358,17 @@ export default function AIWorkspace() {
             )}
 
             {project?.project_type === "multi_file" && (
-              <section className="bg-white border border-[#E5E7EB] rounded-sm p-5 space-y-3">
+              <>
+                <section className="bg-white border border-[#E5E7EB] rounded-sm p-5 space-y-3">
+                  <h2 className="font-semibold text-sm flex items-center gap-2"><Sparkles size={16} className="text-[#00509E]" /> Improve project with AI</h2>
+                  <p className="text-xs text-gray-500">Ask for new features or changes across the whole project. The AI returns a proposal; your saved files are not changed until you review and save.</p>
+                  <textarea data-testid="ai-revision-instruction" value={revisionInstruction} onChange={(event) => setRevisionInstruction(event.target.value)} maxLength={2000} rows={3} placeholder="Add a dashboard, improve the navigation, update the design…" className="w-full border border-[#D1D5DB] rounded-sm p-3 text-sm resize-y" />
+                  <button type="button" onClick={reviseWithAI} disabled={revising || revisionInstruction.trim().length < 10} data-testid="ai-revise-button" className="w-full min-h-10 flex items-center justify-center gap-2 bg-[#00509E] text-white text-sm font-semibold rounded-sm px-4 py-2">
+                    {revising ? <><Loader2 size={15} className="animate-spin" /> Updating project…</> : <><Sparkles size={15} /> Improve full project with AI</>}
+                  </button>
+                  <p className="text-xs text-gray-500">{revisionsRemaining} AI revisions remaining today.</p>
+                </section>
+                <section className="bg-white border border-[#E5E7EB] rounded-sm p-5 space-y-3">
                 <h2 className="font-semibold text-sm flex items-center gap-2"><Sparkles size={16} className="text-[#00509E]" /> Fix a project error with AI</h2>
                 <p className="text-xs text-gray-500">Paste a build or runtime error from your own testing. ZEROAXIS will propose corrected source files; review them before saving.</p>
                 <textarea value={errorMessage} onChange={(event) => setErrorMessage(event.target.value)} maxLength={8000} rows={4} placeholder="Paste the error message here…" className="w-full border border-[#D1D5DB] rounded-sm p-3 text-sm resize-y" />
@@ -357,6 +377,7 @@ export default function AIWorkspace() {
                   {repairing ? <><Loader2 size={15} className="animate-spin" /> Repairing files…</> : <><Sparkles size={15} /> Suggest AI repair</>}
                 </button>
               </section>
+              </>
             )}
 
             {project?.project_type === "html" && (
