@@ -24,28 +24,49 @@ async def run_agent_generation_worker():
     while True:
         now = _now()
         stale_before = (now - STALE_AFTER).isoformat()
-        job = await db.ai_generation_jobs.find_one_and_update(
-            {
-                "$or": [
-                    {"status": "queued"},
-                    {"status": "running", "updated_at": {"$lt": stale_before}},
-                ]
-            },
-            {"$set": {
-                "status": "running",
-                "stage": "generating",
-                "message": "The AI is creating your project files.",
-                "updated_at": now.isoformat(),
-            }},
-            sort=[("created_at", 1)],
-            return_document=ReturnDocument.AFTER,
-        )
+        try:
+            job = await db.ai_generation_jobs.find_one_and_update(
+                {
+                    "$or": [
+                        {"status": "queued"},
+                        {"status": "running", "updated_at": {"$lt": stale_before}},
+                    ]
+                },
+                {"$set": {
+                    "status": "running",
+                    "stage": "generating",
+                    "message": "The AI is creating your project files.",
+                    "updated_at": now.isoformat(),
+                }},
+                sort=[("created_at", 1)],
+                return_document=ReturnDocument.AFTER,
+            )
+        except Exception:
+            logger.exception("Could not claim an agent generation job")
+            await asyncio.sleep(POLL_SECONDS)
+            continue
         if not job:
             await asyncio.sleep(POLL_SECONDS)
             continue
 
         job_id = job["_id"]
         try:
+            existing_project = await db.ai_projects.find_one({
+                "generation_job_id": job_id, "user_id": job["user_id"],
+            })
+            if existing_project:
+                await db.ai_generation_jobs.update_one(
+                    {"_id": job_id},
+                    {"$set": {
+                        "status": "completed",
+                        "stage": "completed",
+                        "message": f"Your project is ready ({len(existing_project.get('files', {}))} files).",
+                        "project_id": existing_project["_id"],
+                        "file_count": len(existing_project.get("files", {})),
+                        "updated_at": _now().isoformat(),
+                    }},
+                )
+                continue
             files = await asyncio.to_thread(generate_project_files, job["prompt"])
             await db.ai_generation_jobs.update_one(
                 {"_id": job_id, "status": "running"},
