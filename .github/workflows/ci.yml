@@ -41,8 +41,8 @@ jobs:
           node-version: "20"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - name: Refresh vulnerable lockfile entries without major upgrades
-        run: npm audit fix --package-lock-only --ignore-scripts --no-fund || true
+      - name: Refresh lockfile from reviewed dependency pins
+        run: npm install --package-lock-only --ignore-scripts --no-fund
         working-directory: frontend
       - name: Install frontend dependencies
         run: npm ci
