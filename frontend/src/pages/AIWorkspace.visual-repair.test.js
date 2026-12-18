@@ -1,4 +1,4 @@
-import { createVisualRepairRequest } from "./AIWorkspace";
+import { createVisualRepairRequest, getStaticPreviewBlocker } from "./AIWorkspace";
 
 describe("createVisualRepairRequest", () => {
   test("builds a bounded repair request from actionable findings", () => {
@@ -32,5 +32,24 @@ describe("createVisualRepairRequest", () => {
     const request = createVisualRepairRequest({ findings });
     expect(request.error_message).toContain("Finding 7");
     expect(request.error_message).not.toContain("Finding 8");
+  });
+});
+
+describe("getStaticPreviewBlocker", () => {
+  test("explains why module-based framework projects cannot use the static preview", () => {
+    const blocker = getStaticPreviewBlocker({
+      "index.html": '<div id="root"></div><script type="module" src="/src/main.jsx"></script>',
+      "src/main.jsx": "createRoot(document.getElementById('root')).render(<App />);",
+    });
+    expect(blocker).toContain("JavaScript modules");
+    expect(blocker).toContain("cannot run a framework build");
+  });
+
+  test("allows a plain static HTML page to use the preview", () => {
+    expect(getStaticPreviewBlocker({ "index.html": "<h1>Hello</h1>" })).toBe("");
+  });
+
+  test("reports a missing HTML entry page", () => {
+    expect(getStaticPreviewBlocker({ "src/App.jsx": "export default App" })).toContain("No index.html");
   });
 });
