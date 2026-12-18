@@ -42,9 +42,8 @@ def _validate_files(files: dict[str, str]) -> None:
         total += len(content.encode("utf-8"))
         if total > MAX_PREVIEW_BYTES:
             raise DaytonaPreviewError("The project is too large for preview.")
-    if not any(PurePosixPath(path).name == "index.html" for path in files):
-        if "package.json" not in files:
-            raise DaytonaPreviewError("A web preview needs index.html or a package.json web app.")
+    if "index.html" not in files and "package.json" not in files:
+        raise DaytonaPreviewError("A web preview needs a root index.html or package.json file.")
 
 
 def _result_exit_code(result: Any) -> int | None:
@@ -81,12 +80,22 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
             if getattr(sandbox, "state", "started") not in {"started", "unknown"}:
                 raise DaytonaPreviewError("Daytona could not start the preview sandbox.")
 
+            sandbox.fs.mkdir(PREVIEW_ROOT)
             for relative, content in files.items():
+                relative_path = PurePosixPath(relative)
+                for parent in reversed(relative_path.parents):
+                    if str(parent) != ".":
+                        sandbox.fs.mkdir(f"{PREVIEW_ROOT}/{parent}")
                 remote_path = f"{PREVIEW_ROOT}/{relative}"
                 sandbox.fs.write_text(remote_path, content)
 
             package_json = files.get("package.json")
             if package_json:
+                runtime_check = sandbox.process.run(
+                    "node --version && npm --version", cwd=PREVIEW_ROOT, timeout=15, execution_timeout=15
+                )
+                if _result_exit_code(runtime_check) != 0:
+                    raise DaytonaPreviewError("This Daytona sandbox image does not include Node.js and npm.")
                 # Lifecycle scripts are disabled during dependency installation.
                 install = sandbox.process.run(
                     "npm install --ignore-scripts --no-audit --no-fund --no-progress",
