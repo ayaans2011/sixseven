@@ -26,6 +26,10 @@ class DaytonaPreviewError(RuntimeError):
     """A preview could not be built or started."""
 
 
+class DaytonaBuildError(DaytonaPreviewError):
+    """The project's configured production build command failed."""
+
+
 def _validate_files(files: dict[str, str]) -> None:
     if not isinstance(files, dict) or not files or len(files) > MAX_PREVIEW_FILES:
         raise DaytonaPreviewError("The project has an invalid number of files.")
@@ -125,7 +129,7 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
                     )
                     if _result_exit_code(build) != 0:
                         detail = (getattr(build, "stderr", "") or getattr(build, "output", "") or "")[:1200]
-                        raise DaytonaPreviewError(f"Project build failed: {detail}")
+                        raise DaytonaBuildError(f"Project build failed: {detail}")
                     build_status = "passed"
                 else:
                     build_status = "no_build_script"
