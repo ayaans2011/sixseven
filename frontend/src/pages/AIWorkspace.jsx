@@ -389,7 +389,7 @@ export default function AIWorkspace() {
             {project?.project_type === "multi_file" && (
               <section className="bg-white border border-[#E5E7EB] rounded-sm p-5 space-y-3" data-testid="ai-visual-inspector">
                 <h2 className="font-semibold text-sm flex items-center gap-2"><Sparkles size={16} className="text-[#00509E]" /> Visual quality inspector</h2>
-                <p className="text-xs text-gray-500">Take a screenshot of the current preview at the selected desktop, tablet or mobile width, then upload it. Gemini will review visible design issues and suggest fixes. Screenshot analysis is not an automatic browser test.</p>
+                <p className="text-xs text-gray-500">Capture the current preview at the selected desktop, tablet or mobile width, then upload it. The image is sent to Gemini for analysis; ZEROAXIS does not save it. Avoid screenshots containing passwords or private information. This is not an automatic browser test.</p>
                 <input type="file" accept="image/png,image/jpeg,image/webp" onChange={inspectScreenshot} disabled={visualInspecting} aria-label="Upload preview screenshot" className="w-full text-xs file:mr-3 file:rounded-sm file:border-0 file:bg-blue-50 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-[#00509E] hover:file:bg-blue-100" />
                 {visualInspecting && <p className="text-xs text-[#00509E]">Analyzing screenshot…</p>}
                 {visualReport && (
