@@ -219,6 +219,7 @@ export default function AIWorkspace() {
     setLoading(true);
     setProject(null);
     setFiles({});
+    setSandboxResult(null);
     try {
       if (mode === "multi_file") {
         const { data } = await api.post("/ai/agent/generate", { prompt: prompt.trim(), title: title.trim() || undefined });
@@ -242,6 +243,7 @@ export default function AIWorkspace() {
 
   const openProject = async (id, projectType = "html") => {
     setOpening(true);
+    setSandboxResult(null);
     try {
       if (projectType === "multi_file") {
         const { data } = await api.get(`/ai/projects/${id}/files`);
