@@ -116,7 +116,7 @@ def create_agent_plan(prompt: str) -> dict[str, Any]:
         if provider == "gemini":
             candidates = payload.get("candidates") or []
             parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
-            raw = "\\n".join(part.get("text", "") for part in parts if isinstance(part, dict))
+            raw = "\n".join(part.get("text", "") for part in parts if isinstance(part, dict))
         else:
             raw = payload.get("choices", [{}])[0].get("message", {}).get("content", "")
         if not raw:
