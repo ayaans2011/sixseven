@@ -24,70 +24,64 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/files", tags=["files"])
 
-STORAGE_BASE = (os.environ.get("INTEGRATION_PROXY_URL") or "").strip() or "https://integrations.emergentagent.com"
-STORAGE_URL = STORAGE_BASE.rstrip("/") + "/objstore/api/v1/storage"
-APP_NAME = "zeroaxis"
-
-_storage_key: str | None = None
+_gridfs_bucket_cache = None
 
 
-def init_storage(force: bool = False) -> str | None:
-    """Return a storage_key. Cached. Never raises — returns None on failure."""
-    global _storage_key
-    if _storage_key and not force:
-        return _storage_key
-    emergent_key = os.environ.get("EMERGENT_LLM_KEY")
-    if not emergent_key:
-        logger.warning("EMERGENT_LLM_KEY missing — object storage disabled")
-        return None
-    try:
-        resp = requests.post(f"{STORAGE_URL}/init", json={"emergent_key": emergent_key}, timeout=30)
-        resp.raise_for_status()
-        _storage_key = resp.json().get("storage_key")
-        return _storage_key
-    except Exception as e:
-        logger.error(f"Storage init failed: {e}")
-        return None
+def _gridfs_bucket():
+    global _gridfs_bucket_cache
+    if _gridfs_bucket_cache is None:
+        from gridfs import GridFSBucket
+        from database import get_client
+        _gridfs_bucket_cache = GridFSBucket(get_client().delegate[os.environ["DB_NAME"]])
+    return _gridfs_bucket_cache
 
 
 def _put(path: str, data: bytes, content_type: str) -> dict:
-    key = init_storage()
-    if not key:
-        raise HTTPException(status_code=503, detail="Storage unavailable")
-    resp = requests.put(
-        f"{STORAGE_URL}/objects/{path}",
-        headers={"X-Storage-Key": key, "Content-Type": content_type},
-        data=data, timeout=120,
+    """Store new uploads in the application's existing MongoDB via GridFS."""
+    bucket = _gridfs_bucket()
+    file_id = bucket.upload_from_stream(
+        Path(path).name,
+        data,
+        metadata={"contentType": content_type, "legacyPath": path},
     )
-    if resp.status_code in (403, 404):
-        init_storage(force=True)
-        key = _storage_key
-        if not key:
-            raise HTTPException(status_code=503, detail="Storage unavailable")
-        resp = requests.put(
-            f"{STORAGE_URL}/objects/{path}",
-            headers={"X-Storage-Key": key, "Content-Type": content_type},
-            data=data, timeout=120,
-        )
-    resp.raise_for_status()
-    return resp.json()
+    return {"path": str(file_id), "size": len(data)}
 
 
 def _get(path: str) -> tuple[bytes, str]:
-    key = init_storage()
-    if not key:
-        raise HTTPException(status_code=503, detail="Storage unavailable")
-    resp = requests.get(f"{STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": key}, timeout=60)
-    if resp.status_code in (403, 404):
-        init_storage(force=True)
-        key = _storage_key
-        if not key:
+    """Read GridFS files; retain legacy object-store reads for older attachments."""
+    try:
+        file_id = ObjectId(path)
+    except Exception:
+        file_id = None
+    if file_id is not None:
+        from gridfs.errors import NoFile
+        try:
+            stream = _gridfs_bucket().open_download_stream(file_id)
+            return stream.read(), (stream.metadata or {}).get("contentType", "application/octet-stream")
+        except NoFile:
             raise HTTPException(status_code=404, detail="File missing")
-        resp = requests.get(f"{STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": key}, timeout=60)
-    if resp.status_code == 404:
+
+    # Older records reference the retired external object-store path.
+    import requests
+    base = (os.environ.get("INTEGRATION_PROXY_URL") or "").strip() or "https://integrations.emergentagent.com"
+    storage_url = base.rstrip("/") + "/objstore/api/v1/storage"
+    emergent_key = os.environ.get("EMERGENT_LLM_KEY", "").strip()
+    if not emergent_key:
+        raise HTTPException(status_code=503, detail="This older attachment uses unavailable legacy storage.")
+    init = requests.post(f"{storage_url}/init", json={"emergent_key": emergent_key}, timeout=30)
+    init.raise_for_status()
+    storage_key = init.json().get("storage_key")
+    if not storage_key:
+        raise HTTPException(status_code=503, detail="Legacy attachment storage is unavailable.")
+    response = requests.get(
+        f"{storage_url}/objects/{path}",
+        headers={"X-Storage-Key": storage_key},
+        timeout=60,
+    )
+    if response.status_code == 404:
         raise HTTPException(status_code=404, detail="File missing")
-    resp.raise_for_status()
-    return resp.content, resp.headers.get("Content-Type", "application/octet-stream")
+    response.raise_for_status()
+    return response.content, response.headers.get("Content-Type", "application/octet-stream")
 
 
 ALLOWED_EXT = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".gif",
@@ -168,6 +162,7 @@ async def upload_file(
         "owner_email": user["email"],
         "original_name": (file.filename or "file")[:200],
         "storage_path": result.get("path") or storage_path,
+        "storage_backend": "mongodb_gridfs",
         "size": result.get("size", len(contents)),
         "mime": mime,
         "note": (note or "")[:500],
