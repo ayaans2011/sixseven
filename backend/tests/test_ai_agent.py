@@ -102,3 +102,42 @@ def test_request_project_json_includes_design_brief_for_website(monkeypatch):
     assert "VISUAL DESIGN BRIEF" in system_text
     assert "design_tokens" in system_text
     assert "index.html" in result
+
+
+
+def test_request_project_json_surfaces_rate_limit_without_retry(monkeypatch):
+    from types import SimpleNamespace
+    import services.ai_agent as ai_agent
+
+    calls = []
+    monkeypatch.setenv("AI_PROVIDER", "groq")
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    monkeypatch.delenv("AI_MODEL", raising=False)
+
+    def fake_post(url, **kwargs):
+        calls.append(url)
+        return SimpleNamespace(
+            status_code=429,
+            headers={"Retry-After": "45"},
+            json=lambda: {"error": {"message": "rate limit reached"}},
+        )
+
+    monkeypatch.setattr(ai_agent.requests, "post", fake_post)
+    with pytest.raises(HTTPException) as exc:
+        ai_agent._request_project_json("Create a small website")
+    assert exc.value.status_code == 429
+    assert "45 seconds" in exc.value.detail
+    assert len(calls) == 1
+
+
+def test_generate_project_files_does_not_relabel_rate_limit_as_invalid_structure(monkeypatch):
+    import services.ai_agent as ai_agent
+
+    def rate_limited(_prompt):
+        raise HTTPException(status_code=429, detail="Please wait before retrying.")
+
+    monkeypatch.setattr(ai_agent, "_request_project_json", rate_limited)
+    with pytest.raises(HTTPException) as exc:
+        ai_agent.generate_project_files("Create a small website")
+    assert exc.value.status_code == 429
+    assert exc.value.detail == "Please wait before retrying."

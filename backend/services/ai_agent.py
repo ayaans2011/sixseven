@@ -6,7 +6,6 @@ model-generated code; isolated build/test execution is a later, separately revie
 import json
 import os
 import re
-import time
 from typing import Dict
 
 import requests
@@ -121,17 +120,14 @@ def _request_project_json(prompt: str) -> str:
                 {"role": "user", "content": prompt},
             ], "temperature": 0.1, "max_completion_tokens": 2500,
                 "response_format": {"type": "json_object"}}
-            response = None
-            for attempt in range(3):
-                response = requests.post(
-                    endpoint,
-                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                    json=request_body,
-                    timeout=(10, 120),
-                )
-                if response.status_code != 429 or attempt == 2:
-                    break
-                time.sleep(2 ** attempt)
+            # Do not immediately retry rate-limited requests: each retry consumes
+            # more provider capacity and can turn a temporary 429 into repeated failures.
+            response = requests.post(
+                endpoint,
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                json=request_body,
+                timeout=(10, 120),
+            )
             # Some compatible providers intermittently fail strict JSON mode.
             # Retry once without the response_format constraint; validate the
             # returned file map with validate_project_files before storing it.
@@ -160,6 +156,17 @@ def _request_project_json(prompt: str) -> str:
             import logging
             logging.getLogger(__name__).error("Agent provider error: provider=%s model=%s status=%s message=%s",
                                               provider, model, response.status_code, str(message)[:200])
+            if response.status_code == 429:
+                retry_after = response.headers.get("Retry-After", "60")
+                try:
+                    wait_seconds = max(1, min(int(float(retry_after)), 3600))
+                except (TypeError, ValueError):
+                    wait_seconds = 60
+                raise HTTPException(
+                    status_code=429,
+                    detail=f"The AI provider is temporarily rate-limited. Please wait about {wait_seconds} seconds before generating again. No project was generated.",
+                    headers={"Retry-After": str(wait_seconds)},
+                )
             raise HTTPException(status_code=502, detail="The AI provider could not complete this project. Check model access and try again.")
         payload = response.json()
         if provider == "gemini":
