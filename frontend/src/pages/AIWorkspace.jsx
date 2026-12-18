@@ -96,7 +96,7 @@ export function analyzeProjectFiles(files) {
   const names = new Set(entries.map(([name]) => name.replace(/\\/g, "/")));
   const findings = [];
   const htmlEntry = entries.find(([name]) => name === "index.html" || name.endsWith("/index.html"));
-  const packageEntry = entries.find(([name]) => /(^|\\/)package\\.json$/.test(name));
+  const packageEntry = entries.find(([name]) => /(^|\/)package\.json$/.test(name));
   if (!htmlEntry) {
     findings.push({
       severity: "warning",
