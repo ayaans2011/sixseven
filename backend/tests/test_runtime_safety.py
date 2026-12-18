@@ -39,8 +39,12 @@ def test_runtime_bundle_rejects_secret_files(path):
 
 
 def test_runtime_bundle_enforces_total_size():
+    files = {
+        f"src/file{index}.js": "x" * (256 * 1024)
+        for index in range(9)
+    }
     with pytest.raises(ValueError, match="2 MiB"):
-        prepare_runtime_bundle({"index.html": "x" * (MAX_RUNTIME_BUNDLE_BYTES + 1)})
+        prepare_runtime_bundle(files)
 
 
 def test_runtime_readiness_does_not_expose_credentials():
@@ -62,3 +66,21 @@ def test_runtime_readiness_fails_closed_without_gateway_or_credentials():
     assert result["preview_gateway_configured"] is False
     assert result["live_preview_available"] is False
     assert len(result["missing_prerequisites"]) == 3
+
+@pytest.mark.parametrize("url", [
+    "http://preview.example.com",
+    "https://localhost",
+    "https://127.0.0.1",
+    "https://192.168.1.10",
+    "https://preview.internal",
+    "https://user:pass@preview.example.com",
+])
+def test_runtime_readiness_rejects_unsafe_preview_gateway_urls(url):
+    result = runtime_readiness({
+        "RENDER_API_KEY": "test-key",
+        "RENDER_WORKSPACE_ID": "workspace",
+        "ZEROAXIS_PREVIEW_GATEWAY_URL": url,
+        "ZEROAXIS_PREVIEW_SIGNING_KEY": "x" * 32,
+    }, sdk_available=True)
+    assert result["preview_gateway_configured"] is False
+    assert result["live_preview_available"] is False
