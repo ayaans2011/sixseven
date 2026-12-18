@@ -9,7 +9,7 @@ const PREVIEW_BASE = '<base href="https://zeroaxis-preview.invalid/">';
 
 function isolatePreviewHtml(source) {
   const html = String(source || "");
-  if (/<head\\b[^>]*>/i.test(html)) return html.replace(/<head\\b[^>]*>/i, (head) => head + PREVIEW_BASE);
+  if (/<head\b[^>]*>/i.test(html)) return html.replace(/<head\b[^>]*>/i, (head) => head + PREVIEW_BASE);
   return "<head>" + PREVIEW_BASE + "</head>" + html;
 }
 
