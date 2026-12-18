@@ -1,5 +1,7 @@
 import os
 import logging
+import asyncio
+import contextlib
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -29,6 +31,7 @@ from routes.ai_builder import router as ai_builder_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("zeroaxis")
+agent_generation_worker_task = None
 
 app = FastAPI(title="ZEROAXIS API", version="1.0")
 
@@ -162,10 +165,20 @@ async def startup():
         logger.error("OWNER_EMAIL and OWNER_PASSWORD must be configured together; owner bootstrap skipped.")
     await _seed_default_content()
     await _seed_default_services()
+    global agent_generation_worker_task
+    from services.agent_generation_worker import run_agent_generation_worker
+    agent_generation_worker_task = asyncio.create_task(run_agent_generation_worker(), name="agent-generation-worker")
+    logger.info("Agent generation background worker started")
     logger.info("ZEROAXIS backend started")
 
 
 @app.on_event("shutdown")
 async def shutdown():
+    global agent_generation_worker_task
+    if agent_generation_worker_task is not None:
+        agent_generation_worker_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await agent_generation_worker_task
+        agent_generation_worker_task = None
     await close_email_client()
     await close_db()
