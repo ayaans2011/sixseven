@@ -16,6 +16,7 @@ MAX_PROJECT_FILES = 30
 MAX_FILE_CHARS = 80_000
 MAX_PROJECT_CHARS = 600_000
 
+
 def get_max_output_tokens(default: int = 8192) -> int:
     """Read a bounded output-token budget so large projects are not silently truncated."""
     raw = os.environ.get("AI_MAX_OUTPUT_TOKENS", str(default)).strip()
@@ -40,6 +41,8 @@ def resolve_provider_model(provider: str, legacy_model: str = "") -> str:
 def groq_fallback_enabled() -> bool:
     """Paid/alternate-provider fallback is opt-in to avoid surprise usage."""
     return os.environ.get("AI_ALLOW_GROQ_FALLBACK", "").strip().lower() in {"1", "true", "yes"}
+
+
 ALLOWED_SUFFIXES = {".html", ".css", ".js", ".jsx", ".ts", ".tsx", ".json", ".md", ".svg", ".txt", ".py", ".toml", ".yaml", ".yml", ".xml", ".ini", ".cfg", ".go", ".java", ".kt", ".swift", ".rs", ".c", ".h", ".cpp", ".hpp", ".cs", ".php", ".rb", ".sql", ".mod", ".gradle", ".properties"}
 BLOCKED_NAMES = {".env", ".env.local", ".env.production", "id_rsa", "id_ed25519"}
 
@@ -207,6 +210,8 @@ def _request_project_json(prompt: str) -> str:
             import logging
             logging.getLogger(__name__).error("Agent provider error: provider=%s model=%s status=%s message=%s",
                                               provider, model, response.status_code, str(message)[:200])
+            if provider == "aicredits" and response.status_code == 400:
+                raise HTTPException(status_code=502, detail="AICredits rejected the request parameters. Check that the selected model supports chat completions and the configured generation options.")
             if provider == "aicredits" and response.status_code == 401:
                 raise HTTPException(status_code=503, detail="AICredits rejected the API key. Check AICREDITS_API_KEY in the backend environment.")
             if provider == "aicredits" and response.status_code == 402:
