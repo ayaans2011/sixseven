@@ -146,7 +146,7 @@ export function analyzeProjectFiles(files) {
   };
 }
 
-export default function AIWorkspace() {
+export default function AIWorkspace({ adminTesting = false } = {}) {
   const [prompt, setPrompt] = useState("");
   const [title, setTitle] = useState("");
   const [mode, setMode] = useState("multi_file");
@@ -699,10 +699,10 @@ export default function AIWorkspace() {
       <header className="h-16 bg-white border-b border-[#E5E7EB]">
         <div className="max-w-[1500px] mx-auto h-full px-4 md:px-8 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Link to="/" aria-label="Back to ZEROAXIS" data-testid="ai-back-home" className="p-2 border border-[#E5E7EB] rounded-sm hover:bg-gray-50"><ArrowLeft size={17} /></Link>
-            <div><div className="font-serif text-lg font-bold">ZEROAXIS <span className="text-[#00509E]">AI</span></div><div className="text-xs text-gray-500">AI project workspace</div></div>
+            <Link to={adminTesting ? "/admin" : "/"} aria-label={adminTesting ? "Back to admin panel" : "Back to ZEROAXIS"} data-testid="ai-back-home" className="p-2 border border-[#E5E7EB] rounded-sm hover:bg-gray-50"><ArrowLeft size={17} /></Link>
+            <div><div className="font-serif text-lg font-bold">ZEROAXIS <span className="text-[#00509E]">AI</span></div><div className="text-xs text-gray-500">{adminTesting ? "Admin testing workspace" : "AI project workspace"}</div></div>
           </div>
-          <div className="text-xs text-gray-500 hidden sm:block">Up to 5 generations per day</div>
+          <div className="text-xs text-gray-500 hidden sm:block">{adminTesting ? "Admin mode · ZEROAXIS AI daily quotas disabled" : "Up to 5 generations per day"}</div>
         </div>
       </header>
 
@@ -780,7 +780,7 @@ export default function AIWorkspace() {
               <button type="submit" data-testid="ai-generate-button" disabled={loading || prompt.trim().length < (mode === "multi_file" ? 30 : 20)} className="w-full min-h-11 flex items-center justify-center gap-2 bg-[#00509E] hover:bg-[#003E7A] disabled:opacity-50 text-white text-sm font-semibold rounded-sm px-4 py-3">
                 {loading ? <><Loader2 size={16} className="animate-spin" /> Generating project…</> : <><Sparkles size={16} /> Generate {mode === "multi_file" ? "full project" : "website"} <ArrowUpRight size={16} /></>}
               </button>
-              <p className="text-xs text-gray-500">Daily limit: {remaining} generations remaining. Projects are saved to your account.</p>
+              {adminTesting ? <p className="text-xs text-emerald-700">Admin testing: ZEROAXIS daily generation and revision quotas are disabled. AI-provider credits and infrastructure usage limits still apply.</p> : <p className="text-xs text-gray-500">Daily limit: {remaining} generations remaining. Projects are saved to your account.</p>}
             </form>
 
             {projectPlan && (
@@ -862,7 +862,7 @@ export default function AIWorkspace() {
                 <button type="button" onClick={reviseWithAI} disabled={revising || revisionInstruction.trim().length < 10} data-testid="ai-revise-button" className="w-full min-h-10 flex items-center justify-center gap-2 bg-[#00509E] text-white text-sm font-semibold rounded-sm px-4 py-2">
                   {revising ? <><Loader2 size={15} className="animate-spin" /> Updating…</> : <><Sparkles size={15} /> Improve website with AI</>}
                 </button>
-                <p className="text-xs text-gray-500">{revisionsRemaining} HTML revisions remaining today.</p>
+                {!adminTesting && <p className="text-xs text-gray-500">{revisionsRemaining} HTML revisions remaining today.</p>}
               </section>
             )}
 
