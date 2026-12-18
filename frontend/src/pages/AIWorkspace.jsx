@@ -475,6 +475,7 @@ export default function AIWorkspace() {
     if (!project?.id || project.project_type !== "multi_file" || livePreviewLoading) return;
     setLivePreviewLoading(true);
     setLivePreviewUrl("");
+    setRuntimeDiagnostics(null);
     setBackendPreviewStatus("not_detected");
     setApiProxyStatus("not_needed");
     setAgentSteps([
