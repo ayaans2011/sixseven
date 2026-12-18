@@ -3,6 +3,16 @@ import { Link } from "react-router-dom";
 import { ArrowLeft, ArrowUpRight, Code2, Download, FolderOpen, Loader2, Monitor, Save, Sparkles, FileCode2, RefreshCw, Smartphone, Tablet } from "lucide-react";
 import { toast } from "sonner";
 import api, { formatApiErrorDetail } from "@/lib/api";
+// srcDoc inherits the host page URL unless a base is supplied. Keep preview navigation
+// on a dedicated non-existent origin so relative links cannot show ZEROAXIS itself.
+const PREVIEW_BASE = '<base href="https://zeroaxis-preview.invalid/">';
+
+function isolatePreviewHtml(source) {
+  const html = String(source || "");
+  if (/<head\\b[^>]*>/i.test(html)) return html.replace(/<head\\b[^>]*>/i, (head) => head + PREVIEW_BASE);
+  return "<head>" + PREVIEW_BASE + "</head>" + html;
+}
+
 
 function makeStaticPreview(files) {
   const entries = Object.entries(files || {});
@@ -38,8 +48,8 @@ function makeStaticPreview(files) {
   const allStyles = linkedStyles.length ? linkedStyles : entries.filter(([name]) => name.endsWith(".css")).map(([, value]) => value);
   const policy = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data: blob:; font-src data:; connect-src \'none\'; frame-src \'none\'; object-src \'none\'; form-action \'none\'; base-uri \'none\'">';
   const styleTag = allStyles.length ? "<style>" + allStyles.join("\n").replace(/<\/style/gi, "<\\/style") + "</style>" : "";
-  if (/<head\b[^>]*>/i.test(html)) html = html.replace(/<head\b[^>]*>/i, (head) => head + policy + styleTag);
-  else html = "<head>" + policy + styleTag + "</head>" + html;
+  if (/<head\b[^>]*>/i.test(html)) html = html.replace(/<head\b[^>]*>/i, (head) => head + policy + PREVIEW_BASE + styleTag);
+  else html = "<head>" + policy + PREVIEW_BASE + styleTag + "</head>" + html;
   html = html.replace(/<script\b([^>]*?)src=[\"']([^\"']+)[\"']([^>]*)>\s*<\/script>/gi, (tag, before, src, after) => {
     const code = findLocalFile(src);
     if (code == null || /type=[\"']module[\"']/i.test(before + after)) return "";
@@ -436,7 +446,7 @@ export default function AIWorkspace() {
                   ) : previewDocument ? <div className="w-full overflow-auto bg-[#F1F3F5] p-2 md:p-4"><iframe key={previewVersion} title={project.title || "Generated project preview"} data-testid="ai-preview-frame" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={previewDocument} style={{ width: previewWidth, maxWidth: "100%", minHeight: "620px", margin: "0 auto", display: "block" }} className="border border-[#D1D5DB] bg-white shadow-sm" /></div> :
                     <div className="min-h-[560px] p-8 flex flex-col items-center justify-center text-center"><Code2 size={28} className="text-[#00509E] mb-3" /><h3 className="font-semibold mb-2">No HTML entry page found</h3><p className="text-sm text-gray-500">Open Edit files and add an index.html file to preview this project. Framework source files can still be edited and downloaded.</p></div>
                 ) : showCode ? <textarea data-testid="ai-generated-code" aria-label="Edit generated HTML" spellCheck={false} value={editedHtml} onChange={(event) => setEditedHtml(event.target.value)} className="w-full min-h-[700px] p-5 text-xs leading-relaxed overflow-auto bg-[#0A1128] text-gray-100 font-mono resize-y border-0 focus:outline-none" />
-                  : <div className="w-full overflow-auto bg-[#F1F3F5] p-2 md:p-4"><iframe key={previewVersion} title={project.title || "Generated website preview"} data-testid="ai-preview-frame" sandbox="" referrerPolicy="no-referrer" srcDoc={editedHtml || project.html} style={{ width: previewWidth, maxWidth: "100%", minHeight: "620px", margin: "0 auto", display: "block" }} className="border border-[#D1D5DB] bg-white shadow-sm" /></div>
+                  : <div className="w-full overflow-auto bg-[#F1F3F5] p-2 md:p-4"><iframe key={previewVersion} title={project.title || "Generated website preview"} data-testid="ai-preview-frame" sandbox="" referrerPolicy="no-referrer" srcDoc={isolatePreviewHtml(editedHtml || project.html)} style={{ width: previewWidth, maxWidth: "100%", minHeight: "620px", margin: "0 auto", display: "block" }} className="border border-[#D1D5DB] bg-white shadow-sm" /></div>
               ) : <div className="min-h-[560px] flex flex-col items-center justify-center text-center p-8"><div className="w-14 h-14 border border-[#E5E7EB] rounded-sm flex items-center justify-center mb-4 text-[#00509E]"><Code2 size={25} /></div><h3 className="font-semibold mb-2">Your project preview will appear here</h3><p className="text-sm text-gray-500 max-w-md">Choose Full project to generate multiple source files, edit them, preview a static HTML entry page, and download a ZIP archive.</p></div>}
           </section>
         </div>
