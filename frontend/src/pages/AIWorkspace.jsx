@@ -320,6 +320,45 @@ export default function AIWorkspace() {
     } finally { setLoading(false); }
   };
 
+  const sendProjectMessage = async (event) => {
+    event.preventDefault();
+    const instruction = followupInstruction.trim();
+    if (!project || project.project_type !== "multi_file" || instruction.length < 10 || followupLoading) return;
+    setFollowupLoading(true);
+    setFollowupInstruction("");
+    setAgentConversation((current) => [...current, { role: "user", content: instruction }]);
+    setAgentSteps([
+      { label: "Understanding your follow-up", status: "complete", detail: "Your change request has been received." },
+      { label: "Updating existing project files", status: "running", detail: "The AI is modifying the current project while preserving unrelated features." },
+      { label: "Saving updated files", status: "pending", detail: "Waiting for the revised file map." },
+      { label: "Build verification", status: "pending", detail: "Run a live preview to install dependencies and verify the production build." },
+    ]);
+    try {
+      const response = await api.post("/ai/projects/" + project.id + "/revise-files", { instruction });
+      updateAgentStep("Updating existing project files", "complete", String(response.data.file_count || Object.keys(response.data.files || {}).length) + " files returned by the AI.");
+      updateAgentStep("Saving updated files", "running", "Validating and saving the revised project.");
+      const saved = await api.put("/ai/projects/" + project.id + "/files", { files: response.data.files || {} });
+      const nextFiles = saved.data.files || response.data.files || {};
+      setFiles(nextFiles);
+      setActiveFile(Object.keys(nextFiles).sort()[0] || "");
+      setLivePreviewUrl("");
+      setSandboxResult(null);
+      updateAgentStep("Saving updated files", "complete", "The revised files are saved to your project.");
+      updateAgentStep("Build verification", "pending", "No build has been run yet. Start a live preview to verify it.");
+      setAgentConversation((current) => [...current, { role: "assistant", content: "I’ve updated and saved the existing project. The previous preview was cleared because the source changed. Run a live preview to install dependencies and check the production build." }]);
+      await loadProjects();
+      toast.success("Project updated.");
+    } catch (error) {
+      const message = formatApiErrorDetail(error.response?.data?.detail) || "The AI could not update this project.";
+      updateAgentStep("Updating existing project files", "failed", message);
+      updateAgentStep("Saving updated files", "skipped", "No new files were saved.");
+      updateAgentStep("Build verification", "skipped", "The revision did not complete.");
+      setAgentConversation((current) => [...current, { role: "assistant", content: "I couldn't apply that change: " + message }]);
+      setFollowupInstruction(instruction);
+      toast.error(message);
+    } finally { setFollowupLoading(false); }
+  };
+
   const openProject = async (id, projectType = "html") => {
     setOpening(true);
     setSandboxResult(null);
