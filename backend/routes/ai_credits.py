@@ -207,7 +207,7 @@ async def create_topup(user: dict = Depends(get_current_user)):
         payload["webhook_url"] = webhook_url
     provider = await _zap_post("/create-order", payload)
     payment_url = str(provider.get("payment_url") or "").strip()
-    if str(provider.get("order_id") or provider_order_id) != provider_order_id or not payment_url.startswith("https://"):
+    if str(provider.get("status") or "").strip().lower() not in {"success", "ok"} or str(provider.get("order_id") or provider_order_id) != provider_order_id or not payment_url.startswith("https://"):
         raise HTTPException(status_code=502, detail="The payment provider returned invalid checkout details.")
     await db.ai_credit_topups.insert_one({
         "user_id": user["id"], "provider": "zapupi", "provider_order_id": provider_order_id,
@@ -258,7 +258,8 @@ async def topup_status(provider_order_id: str, user: dict = Depends(get_current_
                 duplicate = await db.ai_credit_topups.find_one(
                     {"txn_id": txn_id, "_id": {"$ne": topup["_id"]}}, session=session
                 )
-                if duplicate:
+                service_payment_duplicate = await db.payments.find_one({"txn_id": txn_id}, session=session)
+                if duplicate or service_payment_duplicate:
                     raise HTTPException(status_code=409, detail="This payment transaction was already used.")
                 await db.ai_credit_wallets.update_one(
                     {"user_id": user["id"]},
