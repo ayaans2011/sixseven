@@ -302,7 +302,7 @@ def generate_project_files(prompt: str, max_output_tokens: int | None = None) ->
                 "Include a recognised entry file and every required source file."
             )
         try:
-            return validate_project_files(_request_project_json(retry_prompt, max_output_tokens))
+            return validate_project_files(_request_project_json(retry_prompt, max_output_tokens) if max_output_tokens is not None else _request_project_json(retry_prompt))
         except HTTPException as exc:
             if exc.status_code != 502:
                 raise
