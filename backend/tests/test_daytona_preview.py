@@ -103,8 +103,9 @@ def test_daytona_preview_installs_dependencies_without_lifecycle_scripts(monkeyp
     commands = [command for command, _ in sandbox.commands]
     assert result["build_status"] == "passed"
     assert any("--ignore-scripts" in command for command in commands)
-    assert any(command == "npm run build" for command in commands)
+    assert any("npm run build" in command for command in commands)
     assert any("npm run dev" in command for command in commands)
+    assert any("SHASUMS256.txt" in command and "sha256sum -c" in command for command in commands)
 
 
 def test_daytona_preview_rejects_path_traversal():
@@ -133,7 +134,7 @@ def test_daytona_preview_stops_and_cleans_up_when_production_build_fails(monkeyp
 
     def fail_build(command, **kwargs):
         sandbox.commands.append((command, kwargs))
-        if command == "npm run build":
+        if "npm run build" in command:
             return SimpleNamespace(exit_code=1, stderr="Build failed", output="")
         return SimpleNamespace(exit_code=0, stderr="", output="")
     sandbox.process.run = fail_build
@@ -147,7 +148,7 @@ def test_daytona_preview_stops_and_cleans_up_when_production_build_fails(monkeyp
             "project-build-failure",
         )
 
-    assert any(command == "npm run build" for command, _ in sandbox.commands)
+    assert any("npm run build" in command for command, _ in sandbox.commands)
     assert sandbox.id in client.deleted
 
 
@@ -311,7 +312,9 @@ def test_daytona_preview_detects_nested_frontend_and_keeps_backend_at_project_ro
     commands = sandbox.commands
     frontend_cwds = [
         kwargs.get("cwd") for command, kwargs in commands
-        if command in {"node --version && npm --version", "npm install --ignore-scripts --no-audit --no-fund --no-progress", "npm run build"}
+        if "SHASUMS256.txt" in command
+        or "npm install --ignore-scripts" in command
+        or "npm run build" in command
         or "npm run dev" in command
     ]
     assert frontend_cwds
