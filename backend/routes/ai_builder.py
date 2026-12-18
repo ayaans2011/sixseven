@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 
 from database import get_db
 from security import get_current_user, audit_log
-from services.ai_agent import generate_project_files, validate_project_files
+from services.ai_agent import MAX_PROJECT_CHARS, generate_project_files, validate_project_files
 
 router = APIRouter(prefix="/api/ai", tags=["ai-builder"])
 logger = logging.getLogger(__name__)
@@ -123,7 +123,7 @@ def _generate_html(prompt: str, existing_html: Optional[str] = None) -> str:
         elif provider in {"groq", "openai", "openai-compatible"}:
             if provider == "groq":
                 base_url = "https://api.groq.com/openai/v1"
-                model = model or "llama-3.3-70b-versatile"
+                model = model or "openai/gpt-oss-120b"
             else:
                 base_url = os.environ.get("AI_API_BASE_URL", "https://api.openai.com/v1").rstrip("/")
                 model = model or "gpt-4o-mini"
@@ -473,12 +473,8 @@ async def repair_agent_project(project_id: str, data: AgentRepairIn, user: dict 
         "\nCurrent project files JSON: " + json.dumps({"files": existing_files}, ensure_ascii=False)[:MAX_PROJECT_CHARS]
     )
     repaired_files = await asyncio.to_thread(generate_project_files, repair_prompt)
-    result = await db.ai_projects.update_one(
-        {"_id": oid, "user_id": user["id"], "project_type": "multi_file"},
-        {"$set": {"files": repaired_files, "updated_at": datetime.now(timezone.utc).isoformat()}},
-    )
-    if result.matched_count == 0:
-        raise HTTPException(status_code=404, detail="Project not found")
+    # Return a proposal only. The user reviews it in the editor and explicitly saves
+    # through PUT /projects/{project_id}/files after approving the changes.
     await db.ai_revisions.insert_one({
         "user_id": user["id"],
         "project_id": project_id,
@@ -486,7 +482,7 @@ async def repair_agent_project(project_id: str, data: AgentRepairIn, user: dict 
         "instruction": data.instruction.strip(),
         "created_at": datetime.now(timezone.utc).isoformat(),
     })
-    await audit_log("ai_agent_project_repaired", user["id"], user.get("email"), "ai_project", project_id)
+    await audit_log("ai_agent_repair_proposed", user["id"], user.get("email"), "ai_project", project_id)
     return {"id": project_id, "files": repaired_files, "file_count": len(repaired_files),
             "remaining_today": max(0, MAX_REVISIONS_PER_DAY - repairs_today - 1)}
 

@@ -1,7 +1,9 @@
+import asyncio
+
 import pytest
 from fastapi import HTTPException
 
-from routes.ai_builder import GenerateWebsiteIn, ReviseWebsiteIn, UpdateWebsiteIn, _extract_html, _generate_html
+from routes.ai_builder import AgentRepairIn, GenerateWebsiteIn, ReviseWebsiteIn, UpdateWebsiteIn, _extract_html, _generate_html, repair_agent_project
 
 
 def test_extract_html_accepts_complete_document():
@@ -134,7 +136,7 @@ def test_generate_html_supports_groq_provider(monkeypatch):
     args, kwargs = request.call_args
     assert args[0] == "https://api.groq.com/openai/v1/chat/completions"
     assert kwargs["headers"]["Authorization"] == "Bearer test-groq-key"
-    assert kwargs["json"]["model"] == "llama-3.3-70b-versatile"
+    assert kwargs["json"]["model"] == "openai/gpt-oss-120b"
     assert kwargs["json"]["max_completion_tokens"] == 4096
 
 
@@ -170,3 +172,55 @@ def test_generate_html_handles_gemini_empty_response(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         _generate_html("Create a small business website")
     assert exc.value.status_code == 502
+
+
+
+def test_agent_repair_returns_proposal_without_overwriting_saved_files(monkeypatch):
+    from bson import ObjectId
+    import routes.ai_builder as ai_builder
+
+    project_id = ObjectId()
+    original_files = {"index.html": "<html><body>Original</body></html>"}
+
+    class FakeProjects:
+        async def find_one(self, query, projection=None):
+            return {"_id": project_id, "files": original_files, "prompt": "Build a demo website"}
+
+        async def update_one(self, *args, **kwargs):
+            raise AssertionError("Repair proposals must not overwrite saved project files")
+
+    class FakeRevisions:
+        def __init__(self):
+            self.inserted = []
+
+        async def count_documents(self, query):
+            return 0
+
+        async def insert_one(self, document):
+            self.inserted.append(document)
+
+    class FakeDB:
+        def __init__(self):
+            self.ai_projects = FakeProjects()
+            self.ai_revisions = FakeRevisions()
+
+    db = FakeDB()
+    async def fake_audit_log(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(ai_builder, "get_db", lambda: db)
+    monkeypatch.setattr(ai_builder, "generate_project_files", lambda prompt: {
+        "index.html": "<html><body>Proposed fix</body></html>"
+    })
+    monkeypatch.setattr(ai_builder, "audit_log", fake_audit_log)
+
+    result = asyncio.run(ai_builder.repair_agent_project(
+        str(project_id),
+        AgentRepairIn(instruction="Fix the broken page layout", error_message="Layout failed to render"),
+        user={"id": "user-1", "email": "user@example.test"},
+    ))
+
+    assert result["files"]["index.html"].find("Proposed fix") >= 0
+    assert original_files["index.html"].find("Original") >= 0
+    assert len(db.ai_revisions.inserted) == 1
+    assert db.ai_revisions.inserted[0]["kind"] == "agent_repair"
