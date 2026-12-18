@@ -42,8 +42,12 @@ def test_agent_revision_generates_proposal_from_existing_files(monkeypatch):
     captured = {}
 
     monkeypatch.setattr(ai_builder, "get_db", lambda: db)
+    async def fake_reserve(*_args, **_kwargs): return "test-operation"
+    async def fake_refund(*_args, **_kwargs): return None
+    monkeypatch.setattr(ai_builder, "_reserve_ai_credits", fake_reserve)
+    monkeypatch.setattr(ai_builder, "_refund_ai_credits", fake_refund)
 
-    def fake_generate(prompt):
+    def fake_generate(prompt, max_output_tokens=None):
         captured["prompt"] = prompt
         return {"index.html": "<html><body>Shop with pricing</body></html>"}
 
@@ -69,7 +73,7 @@ def test_agent_revision_generates_proposal_from_existing_files(monkeypatch):
     assert db.ai_revisions.inserted[0]["kind"] == "agent_revision"
 
 
-def test_agent_revision_enforces_daily_limit(monkeypatch):
+def test_agent_revision_rejects_when_wallet_is_empty(monkeypatch):
     project = {
         "_id": "0123456789abcdef01234567",
         "user_id": "user-1",
@@ -77,8 +81,11 @@ def test_agent_revision_enforces_daily_limit(monkeypatch):
         "prompt": "Create a small shop website.",
         "files": {"index.html": "<html></html>"},
     }
-    db = FakeDatabase(project, revisions_count=ai_builder.MAX_REVISIONS_PER_DAY)
+    db = FakeDatabase(project)
     monkeypatch.setattr(ai_builder, "get_db", lambda: db)
+    async def no_credits(*_args, **_kwargs):
+        raise ai_builder.HTTPException(status_code=402, detail="You have run out of AI credits.")
+    monkeypatch.setattr(ai_builder, "_reserve_ai_credits", no_credits)
 
     with pytest.raises(ai_builder.HTTPException) as exc:
         asyncio.run(
@@ -88,4 +95,4 @@ def test_agent_revision_enforces_daily_limit(monkeypatch):
                 {"id": "user-1", "email": "test@example.test"},
             )
         )
-    assert exc.value.status_code == 429
+    assert exc.value.status_code == 402
