@@ -46,7 +46,8 @@ def test_design_brief_requires_distinctive_art_direction_and_real_interactions()
 
 def test_formatted_guidance_includes_visual_and_functional_contracts():
     guidance = format_design_guidance("Build a responsive ecommerce website")
-    assert "ART DIRECTION" in guidance
-    assert "INTERACTION CONTRACT" in guidance
+    assert "ART DIRECTION:" in guidance
+    assert "INTERACTION CONTRACT:" in guidance
     assert "prefers-reduced-motion" in guidance
     assert "Do not claim persistence" in guidance
+    assert "RESPONSIVE RULES:" in guidance
