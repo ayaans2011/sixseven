@@ -79,7 +79,11 @@ export function makeStaticPreview(files) {
 export function getStaticPreviewBlocker(files) {
   const entries = Object.entries(files || {});
   const entry = entries.find(([name]) => name === "index.html") || entries.find(([name]) => name.endsWith("/index.html"));
-  if (!entry) return "No index.html entry page was found. Add an HTML entry page or open the source files.";
+  if (!entry) {
+    const packageEntry = entries.find(([name]) => /(^|\\/)package\\.json$/.test(name));
+    if (packageEntry) return "This project uses a JavaScript framework. It does not need a static index.html preview here. Select Run live preview to install its dependencies, build it, and start the app in an isolated sandbox.";
+    return "No index.html entry page was found. Add an HTML entry page or open the source files.";
+  }
   const html = String(entry[1] || "").toLowerCase();
   if (html.includes('type="module"') || html.includes("type='module'")) {
     return "This project uses JavaScript modules (for example, a Vite or React entry point). ZEROAXIS can edit and export these source files, but its current preview only supports static HTML and cannot run a framework build. The preview was stopped here to avoid showing a misleading blank page.";
@@ -92,7 +96,7 @@ export function analyzeProjectFiles(files) {
   const names = new Set(entries.map(([name]) => name.replace(/\\/g, "/")));
   const findings = [];
   const htmlEntry = entries.find(([name]) => name === "index.html" || name.endsWith("/index.html"));
-  const packageEntry = entries.find(([name]) => name === "package.json");
+  const packageEntry = entries.find(([name]) => /(^|\\/)package\\.json$/.test(name));
   if (!htmlEntry) {
     findings.push({
       severity: "warning",

@@ -205,8 +205,9 @@ if [ ! -x "$NODE_DIR/bin/node" ] || [ ! -x "$NODE_DIR/bin/npm" ]; then
   echo "$EXPECTED  $ARCHIVE_NAME" | sha256sum -c -
   tar -xJf "$ARCHIVE_NAME" --strip-components=1 -C "$NODE_DIR"
 fi
+export PATH="$NODE_DIR/bin:$PATH"
 "$NODE_DIR/bin/node" --version
-"$NODE_DIR/bin/npm" --version
+npm --version
 """
     result = sandbox.process.run(command, cwd=cwd, timeout=150, execution_timeout=150)
     if _result_exit_code(result) != 0:

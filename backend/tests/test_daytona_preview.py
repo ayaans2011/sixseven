@@ -106,6 +106,9 @@ def test_daytona_preview_installs_dependencies_without_lifecycle_scripts(monkeyp
     assert any("npm run build" in command for command in commands)
     assert any("npm run dev" in command for command in commands)
     assert any("SHASUMS256.txt" in command and "sha256sum -c" in command for command in commands)
+    runtime_setup = next(command for command in commands if "SHASUMS256.txt" in command)
+    assert 'export PATH="$NODE_DIR/bin:$PATH"' in runtime_setup
+    assert runtime_setup.index('export PATH="$NODE_DIR/bin:$PATH"') < runtime_setup.index("npm --version")
 
 
 def test_daytona_preview_rejects_path_traversal():
