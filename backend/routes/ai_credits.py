@@ -165,7 +165,7 @@ async def ledger(user: dict = Depends(get_current_user)):
         return []
     db = get_db()
     rows = await db.ai_credit_ledger.find(
-        {"user_id": user["id"], "status": {"$in": ["charged", "refunded", "topup"]}},
+        {"user_id": user["id"], "status": {"$in": ["welcome", "charged", "refunded", "topup"]}},
         {"_id": 0, "operation_id": 0, "user_id": 0},
     ).sort("created_at", -1).limit(50).to_list(50)
     return [{"delta": round(row.get("delta_milli", 0) / 1000, 3),
