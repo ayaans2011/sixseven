@@ -223,9 +223,9 @@ export default function AIWorkspace() {
 
   const updateActiveFile = (value) => setFiles((current) => ({ ...current, [activeFile]: value }));
   const addProjectFile = () => {
-    const path = newFilePath.trim().replace(/\\\\/g, "/");
+    const path = newFilePath.trim().replace(/\\/g, "/");
     const parts = path.split("/");
-    const allowed = /\\.(html|css|js|jsx|ts|tsx|json|md|svg|txt|py|toml|ya?ml|xml|ini|cfg|go|java|kt|swift|rs|c|h|cpp|hpp|cs|php|rb|sql|mod|gradle|properties)$/i;
+    const allowed = /\.(html|css|js|jsx|ts|tsx|json|md|svg|txt|py|toml|ya?ml|xml|ini|cfg|go|java|kt|swift|rs|c|h|cpp|hpp|cs|php|rb|sql|mod|gradle|properties)$/i;
     if (!path || path.startsWith("/") || /^[A-Za-z]:/.test(path) || parts.some((part) => !part || part === "." || part === "..") || !allowed.test(path)) {
       toast.error("Enter a safe relative file path with a supported extension.");
       return;
