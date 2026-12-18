@@ -33,3 +33,20 @@ def test_format_design_guidance_only_adds_brief_for_web_projects():
     assert "VISUAL DESIGN BRIEF" in guidance
     assert '"site_type":"dashboard"' in guidance
     assert "--color-accent" in guidance
+
+
+
+def test_design_brief_requires_distinctive_art_direction_and_real_interactions():
+    brief = build_design_brief("Create a modern SaaS website dashboard")
+    assert brief["layout"]["content_max_width"] == "1200px"
+    assert any("memorable" in rule for rule in brief["art_direction"])
+    assert any("working behavior" in rule for rule in brief["interaction_contract"])
+    assert any("placeholder links" in item for item in brief["quality_checklist"])
+
+
+def test_formatted_guidance_includes_visual_and_functional_contracts():
+    guidance = format_design_guidance("Build a responsive ecommerce website")
+    assert "ART DIRECTION" in guidance
+    assert "INTERACTION CONTRACT" in guidance
+    assert "prefers-reduced-motion" in guidance
+    assert "Do not claim persistence" in guidance
