@@ -18,7 +18,7 @@ class FakeSandbox:
         self.fs = SimpleNamespace(write_text=self._write_text, mkdir=self._mkdir)
         self.process = SimpleNamespace(run=self._run, start=self._start)
         self.ports = SimpleNamespace(
-            is_in_use=lambda port: port == daytona_preview.PREVIEW_PORT,
+            is_in_use=lambda port: port in {daytona_preview.PREVIEW_PORT, daytona_preview.BACKEND_PORT},
             signed_preview_link=lambda port, expires_in_seconds: SimpleNamespace(
                 url="https://preview.example.test/signed"
             ),
@@ -162,3 +162,44 @@ def test_daytona_preview_rejects_project_above_new_file_limit():
     files.update({f"src/component_{i}.tsx": "x" for i in range(1, 52)})
     with pytest.raises(daytona_preview.DaytonaPreviewError, match="invalid number of files"):
         daytona_preview._validate_files(files)
+
+def test_daytona_preview_starts_conventional_fastapi_backend(monkeypatch):
+    monkeypatch.setenv("DAYTONA_API_KEY", "test-key")
+    sandbox = FakeSandbox()
+    install_fake_sdk(monkeypatch, sandbox)
+
+    result = daytona_preview.create_daytona_preview(
+        {
+            "index.html": "<div id='root'></div>",
+            "package.json": '{"scripts":{"dev":"vite"},"dependencies":{"vite":"latest"}}',
+            "backend/main.py": "from fastapi import FastAPI\napp = FastAPI()",
+            "backend/requirements.txt": "fastapi\nuvicorn",
+        },
+        "project-fullstack",
+    )
+
+    commands = [command for command, _ in sandbox.commands]
+    assert any("pip install" in command and "backend/requirements.txt" in command for command in commands)
+    assert any("uvicorn backend.main:app" in command and "--port 8000" in command for command in commands)
+    assert result["backend_status"] == "running"
+    assert result["backend_url"] == "https://preview.example.test/signed"
+
+
+def test_daytona_preview_does_not_start_backend_without_requirements(monkeypatch):
+    monkeypatch.setenv("DAYTONA_API_KEY", "test-key")
+    sandbox = FakeSandbox()
+    install_fake_sdk(monkeypatch, sandbox)
+
+    result = daytona_preview.create_daytona_preview(
+        {"index.html": "<h1>Static</h1>", "main.py": "app = object()"},
+        "project-static",
+    )
+
+    assert result["backend_status"] == "not_detected"
+    assert result["backend_url"] is None
+    assert not any("uvicorn" in command for command, _ in sandbox.commands)
+
+
+def test_backend_requirements_reject_remote_and_pip_options():
+    with pytest.raises(daytona_preview.DaytonaPreviewError, match="package names"):
+        daytona_preview._validate_backend_requirements("-e git+https://example.test/repo.git")
