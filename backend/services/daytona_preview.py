@@ -3,6 +3,7 @@
 Only multi-file web projects are supported. Generated application code runs inside
 an isolated Daytona sandbox; it is never executed by the ZEROAXIS API process.
 """
+import json
 import os
 import re
 import time
@@ -23,6 +24,10 @@ class DaytonaNotConfigured(RuntimeError):
 
 class DaytonaPreviewError(RuntimeError):
     """A preview could not be built or started."""
+
+
+class DaytonaBuildError(DaytonaPreviewError):
+    """The project's configured production build command failed."""
 
 
 def _validate_files(files: dict[str, str]) -> None:
@@ -93,6 +98,7 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
                 sandbox.fs.write_text(remote_path, content)
 
             package_json = files.get("package.json")
+            build_status = "not_applicable"
             if package_json:
                 runtime_check = sandbox.process.run(
                     "node --version && npm --version", cwd=PREVIEW_ROOT, timeout=15, execution_timeout=15
@@ -109,6 +115,29 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
                 if _result_exit_code(install) != 0:
                     detail = (getattr(install, "stderr", "") or getattr(install, "output", "") or "")[:1200]
                     raise DaytonaPreviewError(f"Dependencies could not be installed: {detail}")
+                try:
+                    package_data = json.loads(package_json)
+                except (TypeError, ValueError):
+                    raise DaytonaPreviewError("The project's package.json is not valid JSON.")
+                if not isinstance(package_data, dict):
+                    raise DaytonaPreviewError("The project's package.json must contain a JSON object.")
+                scripts = package_data.get("scripts") or {}
+                if not isinstance(scripts, dict):
+                    raise DaytonaPreviewError("The project's package.json scripts field must be an object.")
+                build_script = scripts.get("build")
+                if build_script:
+                    build = sandbox.process.run(
+                        "npm run build",
+                        cwd=PREVIEW_ROOT,
+                        timeout=120,
+                        execution_timeout=120,
+                    )
+                    if _result_exit_code(build) != 0:
+                        detail = (getattr(build, "stderr", "") or getattr(build, "output", "") or "")[:1200]
+                        raise DaytonaBuildError(f"Project build failed: {detail}")
+                    build_status = "passed"
+                else:
+                    build_status = "no_build_script"
                 server_command = (
                     "npm run dev -- --host 0.0.0.0 --port 4173 --strictPort"
                 )
@@ -145,6 +174,7 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
                 "preview_url": link.url,
                 "expires_in_seconds": 3600,
                 "sandbox_lifetime_seconds": PREVIEW_LIFETIME_SECONDS,
+                "build_status": build_status,
             }
     except DaytonaPreviewError:
         if sandbox is not None:

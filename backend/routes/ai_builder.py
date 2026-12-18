@@ -22,7 +22,7 @@ from security import get_current_user, audit_log
 from services.ai_agent import MAX_PROJECT_CHARS, generate_project_files, get_max_output_tokens, groq_fallback_enabled, resolve_provider_model, validate_project_files
 from services.agent_planner import create_agent_plan
 from services.render_sandbox import SandboxNotConfigured, run_project_checks
-from services.daytona_preview import DaytonaNotConfigured, DaytonaPreviewError, create_daytona_preview
+from services.daytona_preview import DaytonaBuildError, DaytonaNotConfigured, DaytonaPreviewError, create_daytona_preview
 from services.visual_inspector import analyze_screenshot
 
 router = APIRouter(prefix="/api/ai", tags=["ai-builder"])
@@ -522,9 +522,67 @@ async def update_agent_project_files(project_id: str, data: AgentFilesUpdateIn, 
     return {"id": project_id, "files": files, "file_count": len(files)}
 
 
-class AgentRepairIn(BaseModel):
+class AgentReviseFilesIn(BaseModel):
     instruction: str = Field(min_length=10, max_length=2000)
-    error_message: str = Field(min_length=1, max_length=8000)
+
+
+@router.post("/projects/{project_id}/revise-files")
+async def revise_agent_project_files(project_id: str, data: AgentReviseFilesIn, user: dict = Depends(get_current_user)):
+    """Apply a conversational change request to an existing multi-file project."""
+    try:
+        oid = ObjectId(project_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    db = get_db()
+    project = await db.ai_projects.find_one(
+        {"_id": oid, "user_id": user["id"], "project_type": "multi_file"},
+        {"files": 1, "prompt": 1, "title": 1},
+    )
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    existing_files = project.get("files") or {}
+    if not existing_files:
+        raise HTTPException(status_code=422, detail="This project has no source files to revise.")
+
+    now = datetime.now(timezone.utc)
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+    revisions_today = await db.ai_revisions.count_documents({
+        "user_id": user["id"],
+        "created_at": {"$gte": day_start},
+        "kind": "agent_revision",
+    })
+    if revisions_today >= MAX_REVISIONS_PER_DAY:
+        raise HTTPException(status_code=429, detail=f"Daily AI project revision limit reached ({MAX_REVISIONS_PER_DAY}). Try again tomorrow.")
+
+    revision_prompt = (
+        "Modify the existing multi-file project according to the user's follow-up request. "
+        "Return the COMPLETE updated file map, including every unchanged file still needed by the project. "
+        "Preserve the existing framework, architecture, routes, styling conventions, and unrelated features. "
+        "Do not replace the project with a new starter template. Make only the requested changes and any necessary supporting changes. "
+        "Original project request: " + str(project.get("prompt", ""))[:3000] +
+        "\\nFollow-up request: " + data.instruction.strip() +
+        "\nCurrent project files JSON: " + json.dumps({"files": existing_files}, ensure_ascii=False)[:MAX_PROJECT_CHARS]
+    )
+    revised_files = await asyncio.to_thread(generate_project_files, revision_prompt)
+    # The API returns a validated proposal; the client explicitly saves it after receiving the complete file map.
+    created_at = datetime.now(timezone.utc).isoformat()
+    await db.ai_revisions.insert_one({
+        "user_id": user["id"],
+        "project_id": project_id,
+        "kind": "agent_revision",
+        "instruction": data.instruction.strip(),
+        "created_at": created_at,
+    })
+    await audit_log("ai_agent_project_revision_proposed", user["id"], user.get("email"), "ai_project", project_id)
+    return {
+        "id": project_id,
+        "files": revised_files,
+        "file_count": len(revised_files),
+        "remaining_today": max(0, MAX_REVISIONS_PER_DAY - revisions_today - 1),
+        "status": "proposal_ready",
+    }
 
 
 @router.post("/projects/{project_id}/repair")
@@ -761,6 +819,9 @@ async def create_agent_project_preview(project_id: str, user: dict = Depends(get
         )
     except DaytonaNotConfigured as exc:
         raise HTTPException(status_code=503, detail=str(exc))
+    except DaytonaBuildError as exc:
+        logger.warning("Daytona project build failed for project_id=%s: %s", project_id, str(exc)[:300])
+        raise HTTPException(status_code=409, detail=str(exc))
     except DaytonaPreviewError as exc:
         logger.warning("Daytona preview failed for project_id=%s: %s", project_id, str(exc)[:300])
         raise HTTPException(status_code=502, detail=str(exc))
@@ -790,5 +851,6 @@ async def create_agent_project_preview(project_id: str, user: dict = Depends(get
         "preview_url": result["preview_url"],
         "preview_expires_in_seconds": result["expires_in_seconds"],
         "sandbox_lifetime_seconds": result["sandbox_lifetime_seconds"],
+        "build_status": result.get("build_status", "not_applicable"),
         "message": "This preview runs in an isolated sandbox and expires automatically.",
     }
