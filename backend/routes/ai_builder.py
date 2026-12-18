@@ -7,7 +7,7 @@ import logging
 import os
 import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Optional
 
 import requests
@@ -422,9 +422,9 @@ def _serialize_agent_project(project: dict) -> dict:
     }
 
 
-@router.post("/agent/generate")
+@router.post("/agent/generate", status_code=202)
 async def generate_agent_project(data: AgentGenerateIn, user: dict = Depends(get_current_user)):
-    """Generate a validated multi-file source project. Generated code is never executed here."""
+    """Queue a multi-file generation and return immediately; a worker persists the finished project."""
     prompt = data.prompt.strip()
     if len(prompt) < 30:
         raise HTTPException(status_code=422, detail="Please describe the application in at least 30 non-space characters.")
@@ -432,30 +432,59 @@ async def generate_agent_project(data: AgentGenerateIn, user: dict = Depends(get
     now = datetime.now(timezone.utc)
     day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
     used_today = await db.ai_projects.count_documents({
-        "user_id": user["id"],
-        "created_at": {"$gte": day_start},
+        "user_id": user["id"], "created_at": {"$gte": day_start},
     })
-    if used_today >= MAX_GENERATIONS_PER_DAY:
+    queued_today = await db.ai_generation_jobs.count_documents({
+        "user_id": user["id"], "created_at": {"$gte": day_start},
+    })
+    if used_today + queued_today >= MAX_GENERATIONS_PER_DAY:
         raise HTTPException(status_code=429, detail=f"Daily limit reached ({MAX_GENERATIONS_PER_DAY} generations). Try again tomorrow.")
 
-    files = await asyncio.to_thread(generate_project_files, prompt)
-    title = (data.title or prompt.splitlines()[0][:80]).strip() or "Untitled project"
-    created_at = datetime.now(timezone.utc).isoformat()
-    project = {
+    created_at = now.isoformat()
+    job = {
         "user_id": user["id"],
-        "title": title,
+        "user_email": user.get("email"),
         "prompt": prompt,
-        "files": files,
-        "project_type": "multi_file",
+        "title": (data.title or prompt.splitlines()[0][:80]).strip() or "Untitled project",
+        "status": "queued",
+        "stage": "queued",
+        "message": "Your project is queued and will start shortly.",
         "created_at": created_at,
+        "updated_at": created_at,
+        "expires_at": now + timedelta(hours=48),
     }
-    result = await db.ai_projects.insert_one(project)
-    project["_id"] = result.inserted_id
-    await audit_log("ai_agent_project_generated", user["id"], user.get("email"), "ai_project", str(result.inserted_id))
+    result = await db.ai_generation_jobs.insert_one(job)
     return {
-        "project": _serialize_agent_project(project),
-        "remaining_today": MAX_GENERATIONS_PER_DAY - used_today - 1,
+        "job_id": str(result.inserted_id),
+        "status": "queued",
+        "remaining_today": max(0, MAX_GENERATIONS_PER_DAY - used_today - queued_today - 1),
     }
+
+
+@router.get("/agent/generate/{job_id}")
+async def get_agent_generation_job(job_id: str, user: dict = Depends(get_current_user)):
+    """Return only the authenticated owner's generation job and completed project."""
+    try:
+        oid = ObjectId(job_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail="Generation job not found.")
+    db = get_db()
+    job = await db.ai_generation_jobs.find_one({"_id": oid, "user_id": user["id"]})
+    if not job:
+        raise HTTPException(status_code=404, detail="Generation job not found.")
+    response = {
+        "job_id": job_id,
+        "status": job.get("status", "queued"),
+        "stage": job.get("stage", "queued"),
+        "message": job.get("message", ""),
+    }
+    if job.get("status") == "completed" and job.get("project_id"):
+        project = await db.ai_projects.find_one({
+            "_id": job["project_id"], "user_id": user["id"], "project_type": "multi_file",
+        })
+        if project:
+            response["project"] = _serialize_agent_project(project)
+    return response
 
 
 @router.post("/projects/{project_id}/visual-inspect")
