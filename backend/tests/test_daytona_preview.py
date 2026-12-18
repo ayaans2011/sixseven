@@ -18,7 +18,7 @@ class FakeSandbox:
         self.fs = SimpleNamespace(write_text=self._write_text, mkdir=self._mkdir)
         self.process = SimpleNamespace(run=self._run, start=self._start)
         self.ports = SimpleNamespace(
-            is_in_use=lambda port: port in {daytona_preview.PREVIEW_PORT, daytona_preview.BACKEND_PORT},
+            is_in_use=lambda port: port in {daytona_preview.PREVIEW_PORT, daytona_preview.FRONTEND_UPSTREAM_PORT, daytona_preview.BACKEND_PORT},
             signed_preview_link=lambda port, expires_in_seconds: SimpleNamespace(
                 url="https://preview.example.test/signed"
             ),
@@ -203,3 +203,11 @@ def test_daytona_preview_does_not_start_backend_without_requirements(monkeypatch
 def test_backend_requirements_reject_remote_and_pip_options():
     with pytest.raises(daytona_preview.DaytonaPreviewError, match="package names"):
         daytona_preview._validate_backend_requirements("-e git+https://example.test/repo.git")
+
+
+def test_api_proxy_gateway_script_is_valid_and_restricts_targets():
+    compile(daytona_preview.API_PROXY_GATEWAY_SCRIPT, "<preview-gateway>", "exec")
+    assert 'parsed.path == "/api" or parsed.path.startswith("/api/")' in daytona_preview.API_PROXY_GATEWAY_SCRIPT
+    assert 'HTTPConnection("127.0.0.1", port' in daytona_preview.API_PROXY_GATEWAY_SCRIPT
+    assert "urlsplit(self.path)" in daytona_preview.API_PROXY_GATEWAY_SCRIPT
+    assert "MAX_REQUEST_BYTES" in daytona_preview.API_PROXY_GATEWAY_SCRIPT

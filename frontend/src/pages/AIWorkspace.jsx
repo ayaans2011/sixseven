@@ -178,8 +178,8 @@ export default function AIWorkspace() {
   const [sandboxRunning, setSandboxRunning] = useState(false);
   const [sandboxResult, setSandboxResult] = useState(null);
   const [livePreviewUrl, setLivePreviewUrl] = useState("");
-  const [backendPreviewUrl, setBackendPreviewUrl] = useState("");
   const [backendPreviewStatus, setBackendPreviewStatus] = useState("not_detected");
+  const [apiProxyStatus, setApiProxyStatus] = useState("not_needed");
   const [livePreviewLoading, setLivePreviewLoading] = useState(false);
 
   const updateAgentStep = (label, status, detail = "") => {
@@ -472,8 +472,8 @@ export default function AIWorkspace() {
     if (!project?.id || project.project_type !== "multi_file" || livePreviewLoading) return;
     setLivePreviewLoading(true);
     setLivePreviewUrl("");
-    setBackendPreviewUrl("");
     setBackendPreviewStatus("not_detected");
+    setApiProxyStatus("not_needed");
     setAgentSteps([
       { label: "Saving current files", status: "running", detail: "Saving the latest editor changes." },
       { label: "Installing dependencies", status: "pending", detail: "Preparing the isolated preview environment." },
@@ -519,9 +519,9 @@ export default function AIWorkspace() {
         setAgentConversation((current) => [...current, { role: "assistant", content: "The first build failed. I applied one focused repair, saved the updated files, and the retry succeeded. The live preview is ready." }]);
       }
       setLivePreviewUrl(data.preview_url || "");
-      setBackendPreviewUrl(data.backend_url || "");
       setBackendPreviewStatus(data.backend_status || "not_detected");
-      toast.success(data.backend_status === "running" ? "Frontend and backend previews are ready." : "Live preview is ready. It will expire automatically.");
+      setApiProxyStatus(data.api_proxy_status || "not_needed");
+      toast.success(data.api_proxy_status === "enabled" ? "Frontend and backend are connected through /api." : "Live preview is ready. It will expire automatically.");
     } catch (error) {
       const message = formatApiErrorDetail(error.response?.data?.detail) || "Could not build or start the live preview.";
       updateAgentStep("Starting live preview", "failed", message);
@@ -824,7 +824,7 @@ export default function AIWorkspace() {
                         <textarea aria-label="Edit project file" spellCheck={false} value={files[activeFile] || ""} onChange={(event) => updateActiveFile(event.target.value)} disabled={!activeFile} className="w-full min-h-[610px] p-4 text-xs leading-relaxed bg-[#0A1128] text-gray-100 font-mono resize-y border-0 focus:outline-none" />
                       </div>
                     </div>
-                  ) : livePreviewUrl ? <div className="w-full space-y-2 p-2 md:p-4"><p className="text-xs text-gray-600">Running in an isolated Daytona sandbox. The signed preview link expires after one hour; the sandbox is scheduled for automatic deletion after 30 minutes.</p><iframe key={livePreviewUrl} title={project.title || "ZEROAXIS live preview"} data-testid="ai-live-preview-frame" sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer" src={livePreviewUrl} style={{ width: "100%", minHeight: "620px", display: "block" }} className="border border-[#D1D5DB] bg-white shadow-sm" /><a href={livePreviewUrl} target="_blank" rel="noreferrer" className="text-sm text-[#00509E] underline">Open preview in a new tab</a>{backendPreviewStatus === "running" && backendPreviewUrl ? <div className="mt-3 rounded-lg border border-[#D1D5DB] bg-white p-3 space-y-2" data-testid="ai-backend-preview-status"><div className="flex items-center gap-2"><span className="inline-block h-2 w-2 rounded-full bg-green-600" /><p className="text-sm font-medium text-gray-800">FastAPI backend is running</p></div><p className="text-xs text-gray-600">The backend is available through its own temporary signed URL. Frontend API proxying is not configured yet, so use this endpoint when configuring API requests.</p><a href={backendPreviewUrl} target="_blank" rel="noreferrer" className="text-sm text-[#00509E] underline break-all">Open backend API</a><button type="button" onClick={() => { navigator.clipboard?.writeText(backendPreviewUrl).then(() => toast.success("Backend URL copied."), () => toast.error("Could not copy the backend URL.")); }} className="ml-3 text-sm text-[#00509E] underline">Copy backend URL</button></div> : null}</div> : previewBlocker ? (
+                  ) : livePreviewUrl ? <div className="w-full space-y-2 p-2 md:p-4"><p className="text-xs text-gray-600">Running in an isolated Daytona sandbox. The signed preview link expires after one hour; the sandbox is scheduled for automatic deletion after 30 minutes.</p><iframe key={livePreviewUrl} title={project.title || "ZEROAXIS live preview"} data-testid="ai-live-preview-frame" sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer" src={livePreviewUrl} style={{ width: "100%", minHeight: "620px", display: "block" }} className="border border-[#D1D5DB] bg-white shadow-sm" /><a href={livePreviewUrl} target="_blank" rel="noreferrer" className="text-sm text-[#00509E] underline">Open preview in a new tab</a>{backendPreviewStatus === "running" && apiProxyStatus === "enabled" ? <div className="mt-3 rounded-lg border border-[#D1D5DB] bg-white p-3 space-y-1" data-testid="ai-backend-preview-status"><div className="flex items-center gap-2"><span className="inline-block h-2 w-2 rounded-full bg-green-600" /><p className="text-sm font-medium text-gray-800">Frontend and FastAPI backend are connected</p></div><p className="text-xs text-gray-600">Requests to /api are routed to the FastAPI service inside this isolated preview. Other page requests are routed to the frontend. Refresh the page after code changes; live hot-reload through the gateway is not supported yet.</p></div> : null}</div> : previewBlocker ? (
                     <div className="min-h-[560px] p-8 flex flex-col items-center justify-center text-center" role="status" data-testid="ai-preview-unavailable">
                       <Code2 size={28} className="text-[#00509E] mb-3" />
                       <h3 className="font-semibold mb-2">Live preview is not available for this project yet</h3>

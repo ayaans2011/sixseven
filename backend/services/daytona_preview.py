@@ -13,10 +13,90 @@ from typing import Any
 
 PREVIEW_ROOT = "/workspace/zeroaxis"
 PREVIEW_PORT = 4173
+FRONTEND_UPSTREAM_PORT = 4174
 BACKEND_PORT = 8000
+GATEWAY_SCRIPT_PATH = "/tmp/zeroaxis_preview_gateway.py"
 PREVIEW_LIFETIME_SECONDS = 1800
 MAX_PREVIEW_FILES = 51
 MAX_PREVIEW_BYTES = 2_000_000
+
+API_PROXY_GATEWAY_SCRIPT = r'''from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.client import HTTPConnection
+from urllib.parse import urlsplit
+
+FRONTEND_PORT = 4174
+BACKEND_PORT = 8000
+MAX_REQUEST_BYTES = 2_000_000
+MAX_RESPONSE_BYTES = 20_000_000
+HOP_HEADERS = {
+    "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+    "te", "trailers", "transfer-encoding", "upgrade",
+}
+
+class PreviewGateway(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, _format, *_args):
+        return
+
+    def _dispatch(self):
+        parsed = urlsplit(self.path)
+        if parsed.scheme or parsed.netloc or not self.path.startswith("/") or "\x00" in self.path:
+            self.send_error(400, "Invalid request target")
+            return
+        is_api = parsed.path == "/api" or parsed.path.startswith("/api/")
+        if self.headers.get("Transfer-Encoding"):
+            self.send_error(400, "Chunked request bodies are not supported")
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            self.send_error(400, "Invalid content length")
+            return
+        if length < 0 or length > MAX_REQUEST_BYTES:
+            self.send_error(413, "Request body too large")
+            return
+        body = self.rfile.read(length) if length else None
+        port = BACKEND_PORT if is_api else FRONTEND_PORT
+        headers = {
+            key: value for key, value in self.headers.items()
+            if key.lower() not in HOP_HEADERS and key.lower() != "host"
+        }
+        headers["Host"] = "127.0.0.1:" + str(port)
+        connection = HTTPConnection("127.0.0.1", port, timeout=45)
+        try:
+            connection.request(self.command, self.path, body=body, headers=headers)
+            upstream = connection.getresponse()
+            payload = upstream.read(MAX_RESPONSE_BYTES + 1)
+            if len(payload) > MAX_RESPONSE_BYTES:
+                self.send_error(502, "Upstream response too large")
+                return
+            self.send_response(upstream.status, upstream.reason)
+            for key, value in upstream.getheaders():
+                lowered = key.lower()
+                if lowered not in HOP_HEADERS and lowered != "content-length":
+                    self.send_header(key, value)
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            if self.command != "HEAD" and payload:
+                self.wfile.write(payload)
+            self.close_connection = True
+        except Exception:
+            self.send_error(502, "Preview upstream is unavailable")
+        finally:
+            connection.close()
+
+    do_GET = _dispatch
+    do_HEAD = _dispatch
+    do_POST = _dispatch
+    do_PUT = _dispatch
+    do_PATCH = _dispatch
+    do_DELETE = _dispatch
+    do_OPTIONS = _dispatch
+
+ThreadingHTTPServer(("0.0.0.0", 4173), PreviewGateway).serve_forever()
+'''
 
 
 class DaytonaNotConfigured(RuntimeError):
@@ -151,11 +231,9 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
                     build_status = "passed"
                 else:
                     build_status = "no_build_script"
-                server_command = (
-                    "npm run dev -- --host 0.0.0.0 --port 4173 --strictPort"
-                )
+                server_kind = "npm"
             else:
-                server_command = "python3 -m http.server 4173 --bind 0.0.0.0"
+                server_kind = "static"
 
             # Run a backend only for conventional, validated FastAPI layouts.
             # Never accept a generated shell command or arbitrary module path.
@@ -173,6 +251,11 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
                 None,
             )
             backend_enabled = bool(backend_module and backend_requirements)
+            frontend_port = FRONTEND_UPSTREAM_PORT if backend_enabled else PREVIEW_PORT
+            if server_kind == "npm":
+                server_command = f"npm run dev -- --host 0.0.0.0 --port {frontend_port} --strictPort"
+            else:
+                server_command = f"python3 -m http.server {frontend_port} --bind 0.0.0.0"
             if backend_enabled:
                 _validate_backend_requirements(files[backend_requirements])
                 requirements_path = f"{PREVIEW_ROOT}/{backend_requirements}"
@@ -198,10 +281,22 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
                 execution_timeout=PREVIEW_LIFETIME_SECONDS,
                 keep_logs="until_cleanup",
             )
+            if backend_enabled:
+                # The public preview port exposes only this fixed gateway. /api is
+                # routed to the local FastAPI process; all other paths go to the UI.
+                sandbox.fs.write_text(GATEWAY_SCRIPT_PATH, API_PROXY_GATEWAY_SCRIPT)
+                sandbox.process.start(
+                    f"python3 {GATEWAY_SCRIPT_PATH}",
+                    cwd=PREVIEW_ROOT,
+                    execution_timeout=PREVIEW_LIFETIME_SECONDS,
+                    keep_logs="until_cleanup",
+                )
 
             ready = False
             for _ in range(30):
-                if sandbox.ports.is_in_use(PREVIEW_PORT):
+                gateway_ready = sandbox.ports.is_in_use(PREVIEW_PORT)
+                frontend_ready = not backend_enabled or sandbox.ports.is_in_use(FRONTEND_UPSTREAM_PORT)
+                if gateway_ready and frontend_ready:
                     ready = True
                     break
                 time.sleep(1)
@@ -227,16 +322,12 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
                     time.sleep(1)
                 if not backend_ready:
                     raise DaytonaPreviewError("The FastAPI backend did not become ready in time.")
-                backend_link = sandbox.ports.signed_preview_link(
-                    BACKEND_PORT,
-                    expires_in_seconds=3600,
-                )
-                backend_url = backend_link.url
             return {
                 "sandbox_id": sandbox.id,
                 "preview_url": link.url,
                 "backend_url": backend_url,
                 "backend_status": "running" if backend_enabled else "not_detected",
+                "api_proxy_status": "enabled" if backend_enabled else "not_needed",
                 "expires_in_seconds": 3600,
                 "sandbox_lifetime_seconds": PREVIEW_LIFETIME_SECONDS,
                 "build_status": build_status,
