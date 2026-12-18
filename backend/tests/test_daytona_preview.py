@@ -199,3 +199,7 @@ def test_daytona_preview_does_not_start_backend_without_requirements(monkeypatch
     assert result["backend_url"] is None
     assert not any("uvicorn" in command for command, _ in sandbox.commands)
 
+
+def test_backend_requirements_reject_remote_and_pip_options():
+    with pytest.raises(daytona_preview.DaytonaPreviewError, match="package names"):
+        daytona_preview._validate_backend_requirements("-e git+https://example.test/repo.git")
