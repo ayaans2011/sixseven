@@ -455,7 +455,6 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
       const { data } = await api.post(`/ai/projects/${project.id}/revise`, { instruction: revisionInstruction.trim() });
       setProject({ ...data.project, project_type: "html" });
       setEditedHtml(data.project.html);
-      setRevisionsRemaining(data.remaining_today);
       setRevisionInstruction("");
       await loadProjects();
       toast.success("Your website has been updated.");
