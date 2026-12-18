@@ -472,8 +472,8 @@ export default function AIWorkspace() {
     if (!project?.id || project.project_type !== "multi_file" || livePreviewLoading) return;
     setLivePreviewLoading(true);
     setLivePreviewUrl("");
-    setBackendPreviewUrl("");
     setBackendPreviewStatus("not_detected");
+    setApiProxyStatus("not_needed");
     setAgentSteps([
       { label: "Saving current files", status: "running", detail: "Saving the latest editor changes." },
       { label: "Installing dependencies", status: "pending", detail: "Preparing the isolated preview environment." },
