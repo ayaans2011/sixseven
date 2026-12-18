@@ -490,7 +490,7 @@ export default function AIWorkspace() {
         updateAgentStep("Automatic repair", "skipped", "The build succeeded; no repair was needed.");
       } catch (previewError) {
         const buildError = formatApiErrorDetail(previewError.response?.data?.detail) || "The isolated build or preview failed.";
-        if (previewError.response?.status !== 502) throw previewError;
+        if (previewError.response?.status !== 409) throw previewError;
         updateAgentStep("Running production build", "failed", buildError);
         updateAgentStep("Automatic repair", "running", "The AI is reviewing the build error and preparing a focused repair.");
         const repairResponse = await api.post("/ai/projects/" + project.id + "/repair", {
