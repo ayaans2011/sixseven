@@ -186,7 +186,6 @@ NODE_RUNTIME_DIR = f"/tmp/zeroaxis-node-v{NODE_VERSION}"
 
 def _ensure_node_runtime(sandbox: Any, cwd: str) -> str:
     """Install a pinned, checksum-verified Node.js runtime in the ephemeral sandbox."""
-    archive_name = f"node-v{NODE_VERSION}-linux-$(uname -m).tar.xz"
     command = f"""
 set -eu
 case "$(uname -m)" in
