@@ -71,6 +71,62 @@ export function makeStaticPreview(files) {
   return html;
 }
 
+
+export function analyzeProjectFiles(files) {
+  const entries = Object.entries(files || {});
+  const names = new Set(entries.map(([name]) => name.replace(/\\\\/g, "/")));
+  const findings = [];
+  const htmlEntry = entries.find(([name]) => name === "index.html" || name.endsWith("/index.html"));
+  const packageEntry = entries.find(([name]) => name === "package.json");
+  if (!htmlEntry) {
+    findings.push({
+      severity: "warning",
+      title: "No HTML preview entry",
+      detail: packageEntry ? "This project appears to use a framework. Its source can be edited and downloaded, but the current preview does not run framework build tools." : "Add an index.html file to create a static browser preview.",
+    });
+  } else {
+    const [entryPath, html] = htmlEntry;
+    const base = entryPath.includes("/") ? entryPath.slice(0, entryPath.lastIndexOf("/") + 1) : "";
+    const refs = [
+      ...Array.from(html.matchAll(/<link\\b[^>]*href=["']([^"'#]+)["'][^>]*>/gi), (match) => match[1]),
+      ...Array.from(html.matchAll(/<script\\b[^>]*src=["']([^"'#]+)["'][^>]*>/gi), (match) => match[1]),
+    ];
+    for (const ref of refs) {
+      if (/^(?:[a-z]+:|\\/\\/|data:|#)/i.test(ref)) {
+        findings.push({ severity: "warning", title: "External asset not included", detail: `Preview isolation may block external asset: ${ref}` });
+        continue;
+      }
+      const clean = ref.split(/[?#]/)[0].replace(/^\\.\\//, "");
+      const parts = [];
+      (base + clean).split("/").forEach((part) => {
+        if (!part || part === ".") return;
+        if (part === "..") parts.pop(); else parts.push(part);
+      });
+      const resolved = parts.join("/");
+      if (!names.has(resolved) && !names.has(clean)) {
+        findings.push({ severity: "error", title: "Missing local asset", detail: `The HTML references "${ref}", but that file is not in the project.` });
+      }
+    }
+    if (/<script\\b[^>]*type=["']module["']/i.test(html)) {
+      findings.push({ severity: "warning", title: "Module script needs a build runtime", detail: "The static preview does not execute JavaScript module imports or install dependencies." });
+    }
+    if (/<form\\b/i.test(html)) {
+      findings.push({ severity: "warning", title: "Form submission is restricted", detail: "The isolated preview blocks form submissions and network connections. Test form behaviour in a deployed app." });
+    }
+  }
+  for (const [name, content] of entries) {
+    if (!String(content || "").trim()) findings.push({ severity: "warning", title: "Empty project file", detail: `${name} is empty.` });
+  }
+  if (!findings.length) findings.push({ severity: "good", title: "Basic source checks passed", detail: "An HTML entry page was found and no missing local assets or obvious preview blockers were detected." });
+  return {
+    fileCount: entries.length,
+    hasHtmlEntry: Boolean(htmlEntry),
+    errorCount: findings.filter((item) => item.severity === "error").length,
+    warningCount: findings.filter((item) => item.severity === "warning").length,
+    findings,
+  };
+}
+
 export default function AIWorkspace() {
   const [prompt, setPrompt] = useState("");
   const [title, setTitle] = useState("");
@@ -101,6 +157,7 @@ export default function AIWorkspace() {
   const [visualRepairing, setVisualRepairing] = useState(false);
 
   const previewDocument = useMemo(() => makeStaticPreview(files), [files]);
+  const projectDiagnostics = useMemo(() => analyzeProjectFiles(files), [files]);
 
   const loadProjects = async () => {
     try {
@@ -538,6 +595,29 @@ export default function AIWorkspace() {
                 ) : showCode ? <textarea data-testid="ai-generated-code" aria-label="Edit generated HTML" spellCheck={false} value={editedHtml} onChange={(event) => setEditedHtml(event.target.value)} className="w-full min-h-[700px] p-5 text-xs leading-relaxed overflow-auto bg-[#0A1128] text-gray-100 font-mono resize-y border-0 focus:outline-none" />
                   : <div className="w-full overflow-auto bg-[#F1F3F5] p-2 md:p-4"><iframe key={previewVersion} title={project.title || "Generated website preview"} data-testid="ai-preview-frame" sandbox="" referrerPolicy="no-referrer" srcDoc={editedHtml || project.html} style={{ width: previewWidth, maxWidth: "100%", minHeight: "620px", margin: "0 auto", display: "block" }} className="border border-[#D1D5DB] bg-white shadow-sm" /></div>
               ) : <div className="min-h-[560px] flex flex-col items-center justify-center text-center p-8"><div className="w-14 h-14 border border-[#E5E7EB] rounded-sm flex items-center justify-center mb-4 text-[#00509E]"><Code2 size={25} /></div><h3 className="font-semibold mb-2">Your project preview will appear here</h3><p className="text-sm text-gray-500 max-w-md">Choose Full project to generate multiple source files, edit them, preview a static HTML entry page, and download a ZIP archive.</p></div>}
+
+            {project?.project_type === "multi_file" && (
+              <div className="border-t border-[#E5E7EB] p-4 md:p-5 space-y-3" data-testid="ai-project-diagnostics">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-semibold">Project diagnostics</h2>
+                    <p className="text-xs text-gray-500 mt-1">{projectDiagnostics.fileCount} files checked · {projectDiagnostics.errorCount} errors · {projectDiagnostics.warningCount} warnings</p>
+                  </div>
+                  <span className={`text-xs font-semibold px-2 py-1 rounded ${projectDiagnostics.errorCount ? "bg-red-50 text-red-700" : projectDiagnostics.warningCount ? "bg-amber-50 text-amber-800" : "bg-green-50 text-green-700"}`}>
+                    {projectDiagnostics.errorCount ? "Needs fixes" : projectDiagnostics.warningCount ? "Review warnings" : "Basic checks passed"}
+                  </span>
+                </div>
+                <div className="space-y-2">
+                  {projectDiagnostics.findings.map((finding, index) => (
+                    <div key={index} className="flex gap-2 text-xs">
+                      <span className={`font-bold uppercase ${finding.severity === "error" ? "text-red-700" : finding.severity === "warning" ? "text-amber-700" : "text-green-700"}`}>{finding.severity}</span>
+                      <div><span className="font-semibold">{finding.title}</span><p className="text-gray-600 mt-0.5">{finding.detail}</p></div>
+                    </div>
+                  ))}
+                </div>
+                <p className="text-[11px] text-gray-500">These are source and preview-compatibility checks, not a full build, runtime, accessibility or security test. Framework projects still need an isolated build runtime for a live preview.</p>
+              </div>
+            )}
           </section>
         </div>
       </main>
