@@ -4,6 +4,7 @@ Generated application code and package lifecycle scripts are never executed.
 Only parsers/static checks run inside a disposable Render Sandbox.
 """
 import asyncio
+import json
 import os
 import re
 import tempfile
@@ -92,6 +93,19 @@ print(json.dumps(result))
 '''
 
 
+def _classify_check_output(exit_code: int | None, output: str) -> tuple[str, dict[str, Any] | None]:
+    if exit_code != 0:
+        return "failed", None
+    try:
+        report = json.loads(output.strip().splitlines()[-1])
+    except (ValueError, IndexError, TypeError):
+        return "failed", None
+    status = report.get("status") if isinstance(report, dict) else None
+    if status not in {"passed", "passed_with_warnings", "failed"}:
+        return "failed", None
+    return status, report
+
+
 def _write_project(root: Path, files: dict[str, str]) -> None:
     """Write validated relative paths under a fresh staging directory."""
     root_resolved = root.resolve()
@@ -130,12 +144,9 @@ async def run_project_checks(files: dict[str, str]) -> dict[str, Any]:
         _write_project(local_root, files)
         sandboxes = RenderAsync().sandboxes
         try:
-            sandbox = await asyncio.wait_for(
-                sandboxes.create(
-                    timeout_seconds=MAX_SANDBOX_RUNTIME_SECONDS,
-                    network_policy="deny-all",
-                ),
-                timeout=30,
+            sandbox = await sandboxes.create(
+                timeout_seconds=MAX_SANDBOX_RUNTIME_SECONDS,
+                network_policy="deny-all",
             )
             await sandboxes.wait_until_running(sandbox.id, timeout_seconds=60)
             await sandboxes.copy_to(sandbox.id, str(local_root), REMOTE_ROOT)
@@ -156,10 +167,13 @@ async def run_project_checks(files: dict[str, str]) -> dict[str, Any]:
                 except Exception as exc:
                     cleanup_error = str(exc)[:500]
 
+    raw_output = "".join(output_parts)[-MAX_SANDBOX_OUTPUT_CHARS:]
+    result_status, report = _classify_check_output(exit_code, raw_output)
     return {
-        "status": "passed" if exit_code == 0 else "failed",
+        "status": result_status,
+        "report": report,
         "exit_code": exit_code,
-        "output": "".join(output_parts)[-MAX_SANDBOX_OUTPUT_CHARS:],
+        "output": raw_output,
         "sandbox_id": sandbox.id,
         "cleanup_confirmed": cleanup_error is None,
         "cleanup_error": cleanup_error,
