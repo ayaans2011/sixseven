@@ -220,25 +220,37 @@ async def topup_status(provider_order_id: str, user: dict = Depends(get_current_
     txn_id = str(provider.get("txn_id") or "").strip()
     if not txn_id or txn_id.upper().startswith("DUMMY"):
         raise HTTPException(status_code=409, detail="The provider did not return a valid transaction reference.")
-    # Claim the top-up once. The wallet is always selected by the authenticated owner id.
-    claimed = await db.ai_credit_topups.find_one_and_update(
-        {"_id": topup["_id"], "user_id": user["id"], "status": "pending"},
-        {"$set": {"status": "crediting", "txn_id": txn_id, "verified_at": _now()}},
-        return_document=ReturnDocument.AFTER,
-    )
-    if claimed:
-        duplicate = await db.ai_credit_topups.find_one({"txn_id": txn_id, "_id": {"$ne": topup["_id"]}})
-        if duplicate:
-            await db.ai_credit_topups.update_one({"_id": topup["_id"], "status": "crediting"}, {"$set": {"status": "pending"}})
-            raise HTTPException(status_code=409, detail="This payment transaction was already used.")
-        await ensure_wallet(user["id"])
-        await db.ai_credit_wallets.update_one({"user_id": user["id"]}, {"$inc": {"balance_milli": TOPUP_MILLI}, "$set": {"updated_at": _now()}})
-        await db.ai_credit_ledger.insert_one({
-            "operation_id": "topup:" + txn_id, "user_id": user["id"], "delta_milli": TOPUP_MILLI,
-            "status": "topup", "description": "AI credit top-up (₹119)", "created_at": _now(),
-        })
-        await db.ai_credit_topups.update_one({"_id": topup["_id"], "user_id": user["id"], "status": "crediting"},
-            {"$set": {"status": "credited", "credited_at": _now()}})
+    # Credit the wallet and mark the top-up in one MongoDB transaction. This prevents
+    # duplicate callbacks or concurrent status checks from adding the same purchase twice.
+    await ensure_wallet(user["id"])
+    client = get_client()
+    async with await client.start_session() as session:
+        async with session.start_transaction():
+            claimed = await db.ai_credit_topups.find_one_and_update(
+                {"_id": topup["_id"], "user_id": user["id"], "status": "pending"},
+                {"$set": {"status": "crediting", "txn_id": txn_id, "verified_at": _now()}},
+                return_document=ReturnDocument.AFTER, session=session,
+            )
+            if claimed:
+                duplicate = await db.ai_credit_topups.find_one(
+                    {"txn_id": txn_id, "_id": {"$ne": topup["_id"]}}, session=session
+                )
+                if duplicate:
+                    raise HTTPException(status_code=409, detail="This payment transaction was already used.")
+                await db.ai_credit_wallets.update_one(
+                    {"user_id": user["id"]},
+                    {"$inc": {"balance_milli": TOPUP_MILLI}, "$set": {"updated_at": _now()}},
+                    session=session,
+                )
+                await db.ai_credit_ledger.insert_one({
+                    "operation_id": "topup:" + txn_id, "user_id": user["id"],
+                    "delta_milli": TOPUP_MILLI, "status": "topup",
+                    "description": "AI credit top-up (₹119)", "created_at": _now(),
+                }, session=session)
+                await db.ai_credit_topups.update_one(
+                    {"_id": topup["_id"], "user_id": user["id"], "status": "crediting"},
+                    {"$set": {"status": "credited", "credited_at": _now()}}, session=session,
+                )
     latest = await db.ai_credit_topups.find_one({"_id": topup["_id"], "user_id": user["id"]})
     return {"status": "success" if latest.get("status") == "credited" else "pending",
             "credits_added": TOPUP_MILLI / 1000 if latest.get("status") == "credited" else 0}
