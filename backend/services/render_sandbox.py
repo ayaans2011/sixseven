@@ -1,10 +1,11 @@
 """Isolated, network-denied source checks for generated ZEROAXIS projects.
 
-This module never executes generated application code or package lifecycle scripts.
-It only parses source/configuration files inside a disposable Render Sandbox.
+Generated application code and package lifecycle scripts are never executed.
+Only parsers/static checks run inside a disposable Render Sandbox.
 """
 import asyncio
 import os
+import re
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,13 @@ from typing import Any
 MAX_SANDBOX_RUNTIME_SECONDS = 180
 MAX_SANDBOX_OUTPUT_CHARS = 12_000
 REMOTE_ROOT = "/workspace/zeroaxis"
+SECRET_PATTERNS = (
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+    re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bsk-[A-Za-z0-9]{24,}\b"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"\bAIza[0-9A-Za-z_-]{30,}\b"),
+)
 
 
 class SandboxNotConfigured(RuntimeError):
@@ -20,7 +28,6 @@ class SandboxNotConfigured(RuntimeError):
 
 CHECKER = r'''import ast
 import json
-import os
 import shutil
 import subprocess
 from html.parser import HTMLParser
@@ -30,13 +37,12 @@ ROOT = Path("/workspace/zeroaxis")
 errors = []
 warnings = []
 checked = {"python": 0, "json": 0, "javascript": 0, "html": 0, "css": 0}
-MAX_FILES = 30
 
 class SafeHTMLParser(HTMLParser):
     pass
 
 files = [p for p in ROOT.rglob("*") if p.is_file()]
-if len(files) > MAX_FILES + 1:
+if len(files) > 31:
     raise SystemExit("Project file limit exceeded in sandbox.")
 
 for path in files:
@@ -87,9 +93,12 @@ print(json.dumps(result))
 
 
 def _write_project(root: Path, files: dict[str, str]) -> None:
-    """Write only validated relative paths under a fresh staging directory."""
+    """Write validated relative paths under a fresh staging directory."""
     root_resolved = root.resolve()
     for relative, content in files.items():
+        for pattern in SECRET_PATTERNS:
+            if pattern.search(content):
+                raise ValueError("A source file appears to contain a credential. Remove it before sandbox checks.")
         target = (root / relative).resolve()
         if not target.is_relative_to(root_resolved):
             raise ValueError("Project contains a path outside the sandbox upload directory.")
@@ -99,7 +108,7 @@ def _write_project(root: Path, files: dict[str, str]) -> None:
 
 
 async def run_project_checks(files: dict[str, str]) -> dict[str, Any]:
-    """Run bounded, network-denied static checks in a disposable Render Sandbox."""
+    """Run bounded static checks in a disposable Render Sandbox with all egress denied."""
     if os.environ.get("ZEROAXIS_SANDBOX_ENABLED", "").strip().lower() not in {"1", "true", "yes"}:
         raise SandboxNotConfigured("Isolated project checks are not enabled on this deployment.")
     if not os.environ.get("RENDER_API_KEY", "").strip() or not os.environ.get("RENDER_WORKSPACE_ID", "").strip():
@@ -119,7 +128,6 @@ async def run_project_checks(files: dict[str, str]) -> dict[str, Any]:
         local_root = Path(temp_dir) / "project"
         local_root.mkdir()
         _write_project(local_root, files)
-
         sandboxes = RenderAsync().sandboxes
         try:
             sandbox = await asyncio.wait_for(
@@ -129,25 +137,18 @@ async def run_project_checks(files: dict[str, str]) -> dict[str, Any]:
                 ),
                 timeout=30,
             )
-            sandbox_id = sandbox.id
-            await sandboxes.wait_until_running(sandbox_id, timeout_seconds=60)
-            await sandboxes.copy_to(sandbox_id, str(local_root), REMOTE_ROOT)
+            await sandboxes.wait_until_running(sandbox.id, timeout_seconds=60)
+            await sandboxes.copy_to(sandbox.id, str(local_root), REMOTE_ROOT)
             command = "timeout -k 2 45 python3 /workspace/zeroaxis/zeroaxis_sandbox_check.py"
-            async for event in sandboxes.exec(sandbox_id, command):
+            async for event in sandboxes.exec(sandbox.id, command):
                 if isinstance(event, SandboxExecOutput):
-                    if len("".join(output_parts)) < MAX_SANDBOX_OUTPUT_CHARS:
-                        output_parts.append(event.data[:MAX_SANDBOX_OUTPUT_CHARS])
+                    current_size = sum(len(part) for part in output_parts)
+                    if current_size < MAX_SANDBOX_OUTPUT_CHARS:
+                        output_parts.append(event.data[:MAX_SANDBOX_OUTPUT_CHARS - current_size])
                 elif isinstance(event, SandboxExecExit):
                     exit_code = event.exit_code
             if exit_code is None:
                 raise RuntimeError("Sandbox command ended without a confirmed exit code.")
-        except Exception:
-            if sandbox is not None:
-                try:
-                    await asyncio.wait_for(sandboxes.terminate(sandbox.id), timeout=15)
-                except Exception:
-                    pass
-            raise
         finally:
             if sandbox is not None:
                 try:
@@ -155,11 +156,10 @@ async def run_project_checks(files: dict[str, str]) -> dict[str, Any]:
                 except Exception as exc:
                     cleanup_error = str(exc)[:500]
 
-    raw_output = "".join(output_parts)[-MAX_SANDBOX_OUTPUT_CHARS:]
     return {
         "status": "passed" if exit_code == 0 else "failed",
         "exit_code": exit_code,
-        "output": raw_output,
+        "output": "".join(output_parts)[-MAX_SANDBOX_OUTPUT_CHARS:],
         "sandbox_id": sandbox.id,
         "cleanup_confirmed": cleanup_error is None,
         "cleanup_error": cleanup_error,
