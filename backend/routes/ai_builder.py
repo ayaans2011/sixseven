@@ -22,6 +22,7 @@ from security import get_current_user, audit_log
 from services.ai_agent import MAX_PROJECT_CHARS, generate_project_files, get_max_output_tokens, groq_fallback_enabled, resolve_provider_model, validate_project_files
 from services.agent_planner import create_agent_plan
 from services.render_sandbox import SandboxNotConfigured, run_project_checks
+from services.daytona_preview import DaytonaNotConfigured, DaytonaPreviewError, create_daytona_preview
 from services.visual_inspector import analyze_screenshot
 
 router = APIRouter(prefix="/api/ai", tags=["ai-builder"])
@@ -708,4 +709,86 @@ async def get_agent_sandbox_status(user: dict = Depends(get_current_user)):
         "daily_limit": MAX_SANDBOX_RUNS_PER_DAY,
         "message": "Isolated source checks only; no live preview or deployment." if enabled
             else "Isolated checks are not enabled on this server.",
+    }
+
+
+
+MAX_DAYTONA_PREVIEWS_PER_DAY = 2
+
+
+@router.post("/projects/{project_id}/preview")
+async def create_agent_project_preview(project_id: str, user: dict = Depends(get_current_user)):
+    """Build and publish a short-lived web preview in an isolated Daytona sandbox."""
+    try:
+        oid = ObjectId(project_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    if not os.environ.get("DAYTONA_API_KEY", "").strip():
+        raise HTTPException(status_code=503, detail="Live preview is not configured on this server.")
+
+    db = get_db()
+    project = await db.ai_projects.find_one(
+        {"_id": oid, "user_id": user["id"], "project_type": "multi_file"},
+        {"files": 1, "title": 1, "preview_sandbox_id": 1},
+    )
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    now = datetime.now(timezone.utc)
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+    used_today = await db.ai_daytona_preview_runs.count_documents({
+        "user_id": user["id"],
+        "created_at": {"$gte": day_start},
+        "status": "created",
+    })
+    if used_today >= MAX_DAYTONA_PREVIEWS_PER_DAY and not project.get("preview_sandbox_id"):
+        raise HTTPException(status_code=429, detail="Daily live-preview limit reached. Try again tomorrow.")
+
+    try:
+        files = validate_project_files(json.dumps({"files": project.get("files", {})}, ensure_ascii=False))
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+    try:
+        result = await asyncio.to_thread(
+            create_daytona_preview,
+            files,
+            str(oid),
+            project.get("preview_sandbox_id"),
+        )
+    except DaytonaNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    except DaytonaPreviewError as exc:
+        logger.warning("Daytona preview failed for project_id=%s: %s", project_id, str(exc)[:300])
+        raise HTTPException(status_code=502, detail=str(exc))
+    except Exception:
+        logger.exception("Unexpected Daytona preview failure for project_id=%s", project_id)
+        raise HTTPException(status_code=502, detail="Could not create a live preview. Please try again.")
+
+    created_at = datetime.now(timezone.utc).isoformat()
+    await db.ai_projects.update_one(
+        {"_id": oid, "user_id": user["id"]},
+        {"$set": {
+            "preview_sandbox_id": result["sandbox_id"],
+            "preview_created_at": created_at,
+        }},
+    )
+    await db.ai_daytona_preview_runs.insert_one({
+        "user_id": user["id"],
+        "project_id": str(oid),
+        "sandbox_id": result["sandbox_id"],
+        "status": "created",
+        "created_at": created_at,
+    })
+    await audit_log("ai_agent_preview_created", user["id"], user.get("email"), "ai_project", str(oid))
+    return {
+        "project_id": project_id,
+        "title": project.get("title", "Untitled project"),
+        "preview_url": result["preview_url"],
+        "preview_expires_in_seconds": result["expires_in_seconds"],
+        "sandbox_lifetime_seconds": result["sandbox_lifetime_seconds"],
+        "message": "This preview runs in an isolated sandbox and expires automatically.",
     }
