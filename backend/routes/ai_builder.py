@@ -848,5 +848,6 @@ async def create_agent_project_preview(project_id: str, user: dict = Depends(get
         "preview_url": result["preview_url"],
         "preview_expires_in_seconds": result["expires_in_seconds"],
         "sandbox_lifetime_seconds": result["sandbox_lifetime_seconds"],
+        "build_status": result.get("build_status", "not_applicable"),
         "message": "This preview runs in an isolated sandbox and expires automatically.",
     }
