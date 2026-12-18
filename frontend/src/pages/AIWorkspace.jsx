@@ -345,6 +345,8 @@ export default function AIWorkspace() {
         setTitle(data.title || "");
       }
       setShowCode(false);
+      setAgentConversation([{ role: "assistant", content: "This saved project is open. Send a message below to request changes, or run a live preview to build and test it." }]);
+      setAgentSteps([{ label: "Project loaded", status: "complete", detail: "Your saved project files are ready to edit." }]);
     } catch (error) {
       toast.error(formatApiErrorDetail(error.response?.data?.detail) || "Could not open project.");
     } finally { setOpening(false); }
