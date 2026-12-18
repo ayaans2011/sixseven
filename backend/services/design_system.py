@@ -191,6 +191,12 @@ def format_design_guidance(prompt: str) -> str:
     return (
         "\n\nVISUAL DESIGN BRIEF (follow this as the project's shared design system):\n"
         + json.dumps(brief, ensure_ascii=False, separators=(",", ":"))
+        + "\n\nART DIRECTION:\n"
+        + "\n".join("- " + rule for rule in brief["art_direction"])
+        + "\n\nINTERACTION CONTRACT:\n"
+        + "\n".join("- " + rule for rule in brief["interaction_contract"])
+        + "\n\nRESPONSIVE RULES:\n"
+        + "\n".join("- " + rule for rule in brief["responsive_rules"])
         + "\nApply these tokens consistently in the generated CSS/components. "
         "Do not copy a generic template; compose the page around the user's actual content. "
         "The design brief is guidance, not permission to omit requested functionality."
