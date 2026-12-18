@@ -432,7 +432,9 @@ async def generate_agent_project(data: AgentGenerateIn, user: dict = Depends(get
     now = datetime.now(timezone.utc)
     day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
     used_today = await db.ai_projects.count_documents({
-        "user_id": user["id"], "created_at": {"$gte": day_start},
+        "user_id": user["id"],
+        "created_at": {"$gte": day_start},
+        "generation_job_id": {"$exists": False},
     })
     queued_today = await db.ai_generation_jobs.count_documents({
         "user_id": user["id"], "created_at": {"$gte": day_start},
