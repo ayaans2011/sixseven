@@ -19,7 +19,7 @@ export function createVisualRepairRequest(report) {
     ...actionable.map((finding, index) =>
       `${index + 1}. [${finding.severity}] ${finding.title}: ${finding.detail} Recommendation: ${finding.recommendation}`
     ),
-  ].filter(Boolean).join("\\n").slice(0, 7800);
+  ].filter(Boolean).join("\n").slice(0, 7800);
   return {
     instruction: "Improve the visual design based on the supplied screenshot-inspection findings. Preserve the existing page structure, content, features, responsive behavior, and working interactions. Make focused changes to spacing, alignment, hierarchy, typography, contrast, and component styling only where the findings support them. Do not invent new business facts or remove existing features.",
     error_message,
