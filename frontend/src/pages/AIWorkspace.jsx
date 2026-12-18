@@ -151,6 +151,8 @@ export default function AIWorkspace() {
   const [loading, setLoading] = useState(false);
   const [agentSteps, setAgentSteps] = useState([]);
   const [agentConversation, setAgentConversation] = useState([]);
+  const [followupInstruction, setFollowupInstruction] = useState("");
+  const [followupLoading, setFollowupLoading] = useState(false);
   const [opening, setOpening] = useState(false);
   const [remaining, setRemaining] = useState(5);
   const [showCode, setShowCode] = useState(false);
@@ -235,7 +237,7 @@ export default function AIWorkspace() {
     setFiles({});
     setSandboxResult(null);
     setLivePreviewUrl("");
-    setAgentConversation([{ role: "user", content: requestText }, { role: "assistant", content: "I’ll create the project and show each stage here. I’ll run the available isolated checks when they are enabled." }]);
+    setAgentConversation([{ role: "user", content: requestText }, { role: "assistant", content: "I’ll create the project and show each stage. Then you can run the isolated production build and preview, with one automatic repair attempt if the build fails." }]);
     setAgentSteps([
       { label: "Understanding your request", status: "complete", detail: "Your instructions have been received." },
       { label: "Generating project files", status: "running", detail: "The AI provider is creating the project." },
@@ -254,42 +256,8 @@ export default function AIWorkspace() {
         setRemaining(data.remaining_today);
         updateAgentStep("Generating project files", "complete", `${Object.keys(data.project.files || {}).length} project files were generated.`);
         updateAgentStep("Saving the project", "complete", "The project has been saved to your account.");
-        if (sandboxEnabled) {
-          updateAgentStep("Running isolated checks", "running", "Checking source syntax and project configuration in an isolated environment.");
-          try {
-            const checkResponse = await api.post(`/ai/projects/${data.project.id}/sandbox-check`);
-            let parsedOutput = null;
-            try { parsedOutput = JSON.parse(checkResponse.data.result?.output || ""); } catch { /* Keep raw output for diagnostics. */ }
-            const result = { ...checkResponse.data.result, parsedOutput };
-            setSandboxResult(result);
-            if (result.status === "passed") {
-              updateAgentStep("Running isolated checks", "complete", "Source checks passed.");
-              updateAgentStep("Repairing detected issues", "skipped", "No repair was needed.");
-            } else {
-              updateAgentStep("Running isolated checks", "failed", "The checker reported issues. Reviewing a focused repair.");
-              updateAgentStep("Repairing detected issues", "running", "Asking the AI to correct the reported source issues.");
-              const issueText = String(result.output || "The isolated source checker reported a failure. Review and correct syntax or configuration issues.").slice(0, 7000);
-              const repairResponse = await api.post(`/ai/projects/${data.project.id}/repair`, {
-                instruction: "Automatically fix the source-check failures. Preserve all existing features, page content, responsive behavior, and working interactions. Make the smallest safe changes needed.",
-                error_message: issueText,
-              });
-              const repairedFiles = repairResponse.data.files || {};
-              await api.put(`/ai/projects/${data.project.id}/files`, { files: repairedFiles });
-              setFiles(repairedFiles);
-              setActiveFile(Object.keys(repairedFiles).sort()[0] || "");
-              setSandboxResult({ ...result, status: "repair_proposed", repair_saved: true });
-              updateAgentStep("Repairing detected issues", "complete", "The AI repair was saved. A second isolated check is not run automatically because this server currently limits sandbox checks.");
-              updateAgentStep("Running isolated checks", "warning", "Repair saved; verification is still required.");
-            }
-          } catch (checkError) {
-            const detail = formatApiErrorDetail(checkError.response?.data?.detail) || "The isolated check or repair request could not complete.";
-            updateAgentStep("Running isolated checks", "failed", detail);
-            updateAgentStep("Repairing detected issues", "failed", "The automatic repair could not be completed or saved.");
-          }
-        } else {
-          updateAgentStep("Running isolated checks", "skipped", "Isolated checks are not enabled on this server.");
-          updateAgentStep("Repairing detected issues", "skipped", "Automatic repair requires an available isolated-check result.");
-        }
+        updateAgentStep("Running isolated checks", "skipped", "The global sandbox checker is not triggered automatically. Use Run live preview for a per-user production build check.");
+        updateAgentStep("Repairing detected issues", "skipped", "Automatic build repair runs when the live preview production build reports an error.");
         updateAgentStep("Ready for preview", "complete", "Your project is ready. Start a live preview when you want to run it.");
         setAgentConversation((current) => [...current, {
           role: "assistant",
@@ -316,6 +284,45 @@ export default function AIWorkspace() {
       setAgentConversation((current) => [...current, { role: "assistant", content: `I couldn't finish this request: ${message}` }]);
       toast.error(message);
     } finally { setLoading(false); }
+  };
+
+  const sendProjectMessage = async (event) => {
+    event.preventDefault();
+    const instruction = followupInstruction.trim();
+    if (!project || project.project_type !== "multi_file" || instruction.length < 10 || followupLoading) return;
+    setFollowupLoading(true);
+    setFollowupInstruction("");
+    setAgentConversation((current) => [...current, { role: "user", content: instruction }]);
+    setAgentSteps([
+      { label: "Understanding your follow-up", status: "complete", detail: "Your change request has been received." },
+      { label: "Updating existing project files", status: "running", detail: "The AI is modifying the current project while preserving unrelated features." },
+      { label: "Saving updated files", status: "pending", detail: "Waiting for the revised file map." },
+      { label: "Build verification", status: "pending", detail: "Run a live preview to install dependencies and verify the production build." },
+    ]);
+    try {
+      const response = await api.post("/ai/projects/" + project.id + "/revise-files", { instruction });
+      updateAgentStep("Updating existing project files", "complete", String(response.data.file_count || Object.keys(response.data.files || {}).length) + " files returned by the AI.");
+      updateAgentStep("Saving updated files", "running", "Validating and saving the revised project.");
+      const saved = await api.put("/ai/projects/" + project.id + "/files", { files: response.data.files || {} });
+      const nextFiles = saved.data.files || response.data.files || {};
+      setFiles(nextFiles);
+      setActiveFile(Object.keys(nextFiles).sort()[0] || "");
+      setLivePreviewUrl("");
+      setSandboxResult(null);
+      updateAgentStep("Saving updated files", "complete", "The revised files are saved to your project.");
+      updateAgentStep("Build verification", "pending", "No build has been run yet. Start a live preview to verify it.");
+      setAgentConversation((current) => [...current, { role: "assistant", content: "I’ve updated and saved the existing project. The previous preview was cleared because the source changed. Run a live preview to install dependencies and check the production build." }]);
+      await loadProjects();
+      toast.success("Project updated.");
+    } catch (error) {
+      const message = formatApiErrorDetail(error.response?.data?.detail) || "The AI could not update this project.";
+      updateAgentStep("Updating existing project files", "failed", message);
+      updateAgentStep("Saving updated files", "skipped", "No new files were saved.");
+      updateAgentStep("Build verification", "skipped", "The revision did not complete.");
+      setAgentConversation((current) => [...current, { role: "assistant", content: "I couldn't apply that change: " + message }]);
+      setFollowupInstruction(instruction);
+      toast.error(message);
+    } finally { setFollowupLoading(false); }
   };
 
   const openProject = async (id, projectType = "html") => {
@@ -458,16 +465,60 @@ export default function AIWorkspace() {
   };
 
   const createLivePreview = async () => {
-    if (!project?.id || project.project_type !== "multi_file") return;
+    if (!project?.id || project.project_type !== "multi_file" || livePreviewLoading) return;
     setLivePreviewLoading(true);
     setLivePreviewUrl("");
+    setAgentSteps([
+      { label: "Saving current files", status: "running", detail: "Saving the latest editor changes." },
+      { label: "Installing dependencies", status: "pending", detail: "Preparing the isolated preview environment." },
+      { label: "Running production build", status: "pending", detail: "Checking the framework build when a build script exists." },
+      { label: "Starting live preview", status: "pending", detail: "Waiting for the app server to become ready." },
+      { label: "Automatic repair", status: "pending", detail: "Only used if the production build fails." },
+    ]);
     try {
-      await api.put(`/ai/projects/${project.id}/files`, { files });
-      const { data } = await api.post(`/ai/projects/${project.id}/preview`);
+      await api.put("/ai/projects/" + project.id + "/files", { files });
+      updateAgentStep("Saving current files", "complete", "Latest source files are saved.");
+      updateAgentStep("Installing dependencies", "running", "Daytona is preparing the isolated environment.");
+      updateAgentStep("Running production build", "running", "Installing packages and running npm run build when configured.");
+      let data;
+      try {
+        const response = await api.post("/ai/projects/" + project.id + "/preview");
+        data = response.data;
+        updateAgentStep("Installing dependencies", "complete", "Project dependencies were installed.");
+        updateAgentStep("Running production build", "complete", data.build_status === "passed" ? "Production build passed." : data.build_status === "no_build_script" ? "No build script is defined; source was prepared for preview." : "No framework build was required.");
+        updateAgentStep("Starting live preview", "complete", "The preview server is ready.");
+        updateAgentStep("Automatic repair", "skipped", "The build succeeded; no repair was needed.");
+      } catch (previewError) {
+        const buildError = formatApiErrorDetail(previewError.response?.data?.detail) || "The isolated build or preview failed.";
+        if (previewError.response?.status !== 502) throw previewError;
+        updateAgentStep("Running production build", "failed", buildError);
+        updateAgentStep("Automatic repair", "running", "The AI is reviewing the build error and preparing a focused repair.");
+        const repairResponse = await api.post("/ai/projects/" + project.id + "/repair", {
+          instruction: "Fix the reported production build or preview startup error. Preserve the existing design, routes, content, features, framework, and working interactions. Make the smallest necessary source changes and return the complete project.",
+          error_message: buildError.slice(0, 7800),
+        });
+        const repairedFiles = repairResponse.data.files || {};
+        const savedRepair = await api.put("/ai/projects/" + project.id + "/files", { files: repairedFiles });
+        const nextFiles = savedRepair.data.files || repairedFiles;
+        setFiles(nextFiles);
+        setActiveFile(Object.keys(nextFiles).sort()[0] || "");
+        updateAgentStep("Automatic repair", "complete", "The AI repair was saved. Retrying the isolated build once.");
+        updateAgentStep("Installing dependencies", "running", "Preparing the repaired project.");
+        updateAgentStep("Running production build", "running", "Verifying the repaired source with a second preview attempt.");
+        const retry = await api.post("/ai/projects/" + project.id + "/preview");
+        data = retry.data;
+        updateAgentStep("Installing dependencies", "complete", "Dependencies were installed for the repaired project.");
+        updateAgentStep("Running production build", "complete", data.build_status === "passed" ? "The repaired production build passed." : "The repaired project has no build script; preview startup succeeded.");
+        updateAgentStep("Starting live preview", "complete", "The repaired app preview is ready.");
+        setAgentConversation((current) => [...current, { role: "assistant", content: "The first build failed. I applied one focused repair, saved the updated files, and the retry succeeded. The live preview is ready." }]);
+      }
       setLivePreviewUrl(data.preview_url || "");
       toast.success("Live preview is ready. It will expire automatically.");
     } catch (error) {
-      toast.error(formatApiErrorDetail(error.response?.data?.detail) || "Could not start the live preview.");
+      const message = formatApiErrorDetail(error.response?.data?.detail) || "Could not build or start the live preview.";
+      updateAgentStep("Starting live preview", "failed", message);
+      setAgentConversation((current) => [...current, { role: "assistant", content: "I couldn't complete the build/preview workflow: " + message }]);
+      toast.error(message);
     } finally { setLivePreviewLoading(false); }
   };
 
@@ -569,7 +620,7 @@ export default function AIWorkspace() {
           <p className="text-gray-600 max-w-2xl">Generate a multi-file project, edit its source files, preview its static entry page, and export the complete project.</p>
         </div>
 
-        {agentSteps.length > 0 && (
+        {(agentSteps.length > 0 || project?.project_type === "multi_file") && (
           <section className="mb-5 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(280px,0.85fr)] gap-4" aria-live="polite" data-testid="ai-agent-conversation">
             <div className="rounded-xl border border-[#E5E7EB] bg-white p-4 md:p-5 space-y-3">
               <div className="flex items-center justify-between gap-3">
@@ -586,6 +637,13 @@ export default function AIWorkspace() {
                   </div>
                 ))}
               </div>
+              {project?.project_type === "multi_file" && (
+                <form onSubmit={sendProjectMessage} className="mt-4 border-t border-[#E5E7EB] pt-3 space-y-2" data-testid="ai-followup-chat">
+                  <label htmlFor="ai-followup-message" className="text-xs font-semibold">Ask for another change</label>
+                  <textarea id="ai-followup-message" value={followupInstruction} onChange={(event) => setFollowupInstruction(event.target.value)} maxLength={2000} rows={2} placeholder="Example: Add a pricing page and link it in the navigation…" className="w-full rounded-lg border border-[#D1D5DB] px-3 py-2 text-sm resize-y" disabled={followupLoading} />
+                  <div className="flex items-center justify-between gap-3"><span className="text-[11px] text-gray-500">Updates this project; it does not start a new one.</span><button type="submit" disabled={followupLoading || followupInstruction.trim().length < 10} className="rounded-lg bg-[#00509E] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">{followupLoading ? "Updating…" : "Send to AI"}</button></div>
+                </form>
+              )}
             </div>
             <div className="rounded-xl border border-[#E5E7EB] bg-white p-4 md:p-5">
               <div className="flex items-center justify-between gap-3 mb-3"><h2 className="font-semibold text-sm">Live activity</h2><span className="text-[11px] text-gray-500">{agentSteps.filter((step) => step.status === "complete").length}/{agentSteps.length} complete</span></div>
