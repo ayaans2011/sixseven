@@ -34,7 +34,7 @@ export default function Home() {
         <div className="container-page grid grid-cols-1 md:grid-cols-2 gap-10 py-12 md:py-16 items-center">
           <div className="zx-fade-in">
             <div className="text-xs font-semibold tracking-widest text-[#00509E] uppercase mb-3">
-              {hero.tagline || "ZEROAXIS Digital Consultancy"}
+              {hero.tagline && !/web developers/i.test(hero.tagline) ? hero.tagline : "ZEROAXIS Digital Consultancy"}
             </div>
             <h1 className="font-serif text-3xl md:text-4xl lg:text-5xl font-bold text-[#0A1128] leading-tight">
               {hero.headline || "Reliable technology work, delivered the traditional way."}
