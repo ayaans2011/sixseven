@@ -72,6 +72,17 @@ export function makeStaticPreview(files) {
 }
 
 
+export function getStaticPreviewBlocker(files) {
+  const entries = Object.entries(files || {});
+  const entry = entries.find(([name]) => name === "index.html") || entries.find(([name]) => name.endsWith("/index.html"));
+  if (!entry) return "No index.html entry page was found. Add an HTML entry page or open the source files.";
+  const html = String(entry[1] || "").toLowerCase();
+  if (html.includes('type="module"') || html.includes("type='module'")) {
+    return "This project uses JavaScript modules (for example, a Vite or React entry point). ZEROAXIS can edit and export these source files, but its current preview only supports static HTML and cannot run a framework build. The preview was stopped here to avoid showing a misleading blank page.";
+  }
+  return "";
+}
+
 export function analyzeProjectFiles(files) {
   const entries = Object.entries(files || {});
   const names = new Set(entries.map(([name]) => name.replace(/\\/g, "/")));
@@ -157,6 +168,7 @@ export default function AIWorkspace() {
   const [visualRepairing, setVisualRepairing] = useState(false);
 
   const previewDocument = useMemo(() => makeStaticPreview(files), [files]);
+  const previewBlocker = useMemo(() => getStaticPreviewBlocker(files), [files]);
   const projectDiagnostics = useMemo(() => analyzeProjectFiles(files), [files]);
 
   const loadProjects = async () => {
@@ -590,8 +602,15 @@ export default function AIWorkspace() {
                         <textarea aria-label="Edit project file" spellCheck={false} value={files[activeFile] || ""} onChange={(event) => updateActiveFile(event.target.value)} disabled={!activeFile} className="w-full min-h-[610px] p-4 text-xs leading-relaxed bg-[#0A1128] text-gray-100 font-mono resize-y border-0 focus:outline-none" />
                       </div>
                     </div>
+                  ) : previewBlocker ? (
+                    <div className="min-h-[560px] p-8 flex flex-col items-center justify-center text-center" role="status" data-testid="ai-preview-unavailable">
+                      <Code2 size={28} className="text-[#00509E] mb-3" />
+                      <h3 className="font-semibold mb-2">Live preview is not available for this project yet</h3>
+                      <p className="text-sm text-gray-600 max-w-xl">{previewBlocker}</p>
+                      <button type="button" onClick={() => setShowCode(true)} className="mt-4 zx-btn-primary text-sm">Open project files</button>
+                    </div>
                   ) : previewDocument ? <div className="w-full overflow-auto bg-[#F1F3F5] p-2 md:p-4"><iframe key={previewVersion} title={project.title || "Generated project preview"} data-testid="ai-preview-frame" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={previewDocument} style={{ width: previewWidth, maxWidth: "100%", minHeight: "620px", margin: "0 auto", display: "block" }} className="border border-[#D1D5DB] bg-white shadow-sm" /></div> :
-                    <div className="min-h-[560px] p-8 flex flex-col items-center justify-center text-center"><Code2 size={28} className="text-[#00509E] mb-3" /><h3 className="font-semibold mb-2">No HTML entry page found</h3><p className="text-sm text-gray-500">Open Edit files and add an index.html file to preview this project. Framework source files can still be edited and downloaded.</p></div>
+                    <div className="min-h-[560px] p-8 flex flex-col items-center justify-center text-center"><Code2 size={28} className="text-[#00509E] mb-3" /><h3 className="font-semibold mb-2">Preview could not be prepared</h3><p className="text-sm text-gray-500">Open Edit files to inspect the generated source. You can still save and download the project.</p></div>
                 ) : showCode ? <textarea data-testid="ai-generated-code" aria-label="Edit generated HTML" spellCheck={false} value={editedHtml} onChange={(event) => setEditedHtml(event.target.value)} className="w-full min-h-[700px] p-5 text-xs leading-relaxed overflow-auto bg-[#0A1128] text-gray-100 font-mono resize-y border-0 focus:outline-none" />
                   : <div className="w-full overflow-auto bg-[#F1F3F5] p-2 md:p-4"><iframe key={previewVersion} title={project.title || "Generated website preview"} data-testid="ai-preview-frame" sandbox="" referrerPolicy="no-referrer" srcDoc={editedHtml || project.html} style={{ width: previewWidth, maxWidth: "100%", minHeight: "620px", margin: "0 auto", display: "block" }} className="border border-[#D1D5DB] bg-white shadow-sm" /></div>
               ) : <div className="min-h-[560px] flex flex-col items-center justify-center text-center p-8"><div className="w-14 h-14 border border-[#E5E7EB] rounded-sm flex items-center justify-center mb-4 text-[#00509E]"><Code2 size={25} /></div><h3 className="font-semibold mb-2">Your project preview will appear here</h3><p className="text-sm text-gray-500 max-w-md">Choose Full project to generate multiple source files, edit them, preview a static HTML entry page, and download a ZIP archive.</p></div>}
