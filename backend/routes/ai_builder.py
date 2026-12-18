@@ -742,7 +742,7 @@ async def create_agent_project_preview(project_id: str, user: dict = Depends(get
         "created_at": {"$gte": day_start},
         "status": "created",
     })
-    if used_today >= MAX_DAYTONA_PREVIEWS_PER_DAY and not project.get("preview_sandbox_id"):
+    if used_today >= MAX_DAYTONA_PREVIEWS_PER_DAY:
         raise HTTPException(status_code=429, detail="Daily live-preview limit reached. Try again tomorrow.")
 
     try:
