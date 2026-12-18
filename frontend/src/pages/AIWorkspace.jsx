@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowUpRight, Code2, Download, FolderOpen, Loader2, Monitor,
 import { toast } from "sonner";
 import api, { formatApiErrorDetail } from "@/lib/api";
 
-function makeStaticPreview(files) {
+export function makeStaticPreview(files) {
   const entries = Object.entries(files || {});
   const entry = entries.find(([name]) => name === "index.html") || entries.find(([name]) => name.endsWith("/index.html"));
   if (!entry) return "";
@@ -36,7 +36,7 @@ function makeStaticPreview(files) {
     linkedStyles.push(css); return "";
   });
   const allStyles = linkedStyles.length ? linkedStyles : entries.filter(([name]) => name.endsWith(".css")).map(([, value]) => value);
-  const policy = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data: blob:; font-src data:; connect-src \'none\'; frame-src \'none\'; object-src \'none\'; form-action \'none\'; base-uri \'none\'">';
+  const policy = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data: blob:; font-src data:; connect-src \'none\'; frame-src \'none\'; object-src \'none\'; form-action \'none\'; base-uri https://zeroaxis-preview.invalid">';
   const styleTag = allStyles.length ? "<style>" + allStyles.join("\n").replace(/<\/style/gi, "<\\/style") + "</style>" : "";
   if (/<head\b[^>]*>/i.test(html)) html = html.replace(/<head\b[^>]*>/i, (head) => head + policy + styleTag);
   else html = "<head>" + policy + styleTag + "</head>" + html;
