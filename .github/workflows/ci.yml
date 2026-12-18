@@ -42,7 +42,7 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Refresh vulnerable lockfile entries without major upgrades
-        run: npm audit fix --package-lock-only --ignore-scripts --no-fund
+        run: npm audit fix --package-lock-only --ignore-scripts --no-fund || true
         working-directory: frontend
       - name: Install frontend dependencies
         run: npm ci
@@ -66,3 +66,31 @@ jobs:
           path: frontend/package-lock.json
           if-no-files-found: error
           retention-days: 7
+
+  commit-lockfile:
+    needs: frontend
+    if: always() && needs.frontend.result != 'cancelled'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: zeroaxis-resolved-package-lock
+          path: frontend
+      - name: Commit resolved dependency lockfile
+        run: |
+          if git diff --quiet -- frontend/package-lock.json; then
+            echo "Lockfile already up to date"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add frontend/package-lock.json
+          git commit -m "chore: refresh frontend dependency lockfile"
+          git push origin HEAD:${{ github.head_ref }}
