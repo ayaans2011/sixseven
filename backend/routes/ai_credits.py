@@ -7,11 +7,12 @@ payment terms. Credits are integer milli-credits to avoid floating-point roundin
 import logging
 import os
 import secrets
+from decimal import Decimal, ROUND_HALF_UP
 from datetime import datetime, timezone
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
@@ -22,9 +23,22 @@ router = APIRouter(prefix="/api/ai/credits", tags=["ai-credits"])
 logger = logging.getLogger("zeroaxis.ai_credits")
 
 WELCOME_MILLI = 50_000
-TOPUP_AMOUNT = 119.00
-TOPUP_MILLI = 84_500
+TOKEN_EQUIVALENTS_PER_RUPEE = 8_000
+BONUS_THRESHOLD_INR = Decimal('500')
+BONUS_RATE = Decimal('0.10')
+MIN_TOPUP_INR = Decimal('10')
+MAX_TOPUP_INR = Decimal('50000')
 ZAPUPI_API_BASE = "https://pay.zapupi.com/api"
+
+
+class TopupRequest(BaseModel):
+    amount_inr: Decimal = Field(ge=10, le=50000, max_digits=7, decimal_places=2)
+
+
+def _topup_credits_milli(amount: Decimal) -> int:
+    base = amount * TOKEN_EQUIVALENTS_PER_RUPEE * 1000
+    bonus = (base * BONUS_RATE) if amount > BONUS_THRESHOLD_INR else Decimal(0)
+    return int((base + bonus).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
 
 
 def _now():
@@ -168,7 +182,9 @@ async def wallet(user: dict = Depends(get_current_user)):
         return {"is_admin": True, "unlimited": True, "balance": None, "welcome_credits": 0}
     balance = await get_balance_milli(user["id"])
     return {"is_admin": False, "unlimited": False, "balance": round(balance / 1000, 3),
-            "welcome_credits": 50, "topup_amount_inr": TOPUP_AMOUNT, "topup_credits": TOPUP_MILLI / 1000,
+            "welcome_credits": 50, "token_equivalents_per_rupee": TOKEN_EQUIVALENTS_PER_RUPEE,
+            "bonus_threshold_inr": float(BONUS_THRESHOLD_INR), "bonus_rate_percent": 10,
+            "minimum_topup_inr": float(MIN_TOPUP_INR), "maximum_topup_inr": float(MAX_TOPUP_INR),
             "payments_enabled": _payments_enabled()}
 
 
@@ -187,21 +203,24 @@ async def ledger(user: dict = Depends(get_current_user)):
 
 
 @router.post("/topup/create")
-async def create_topup(user: dict = Depends(get_current_user)):
+async def create_topup(data: TopupRequest, user: dict = Depends(get_current_user)):
     if _admin(user):
         raise HTTPException(status_code=400, detail="Admin testing accounts do not need customer credit top-ups.")
     if not _payments_enabled():
         raise HTTPException(status_code=503, detail="Credit purchases are not enabled yet. The account owner must complete payment setup and approval.")
+    amount = data.amount_inr.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    credits_milli = _topup_credits_milli(amount)
     db = get_db()
     await ensure_wallet(user["id"])
     pending = await db.ai_credit_topups.find_one({
         "user_id": user["id"], "status": "pending", "payment_url": {"$exists": True, "$ne": ""},
     }, sort=[("created_at", -1)])
     if pending:
-        return {"order_id": pending["provider_order_id"], "amount": TOPUP_AMOUNT, "payment_url": pending["payment_url"]}
+        return {"order_id": pending["provider_order_id"], "amount": pending["amount"],
+                "credits": pending["credits_milli"] / 1000, "payment_url": pending["payment_url"]}
     provider_order_id = "ZXC" + secrets.token_hex(12).upper()
     webhook_url = os.environ.get("ZAPUPI_WEBHOOK_URL", "").strip()
-    payload = {"zap_key": _zap_key(), "order_id": provider_order_id, "amount": f"{TOPUP_AMOUNT:.2f}",
+    payload = {"zap_key": _zap_key(), "order_id": provider_order_id, "amount": f"{amount:.2f}",
                "remark": "ZEROAXIS AI credit top-up"}
     if webhook_url.startswith("https://"):
         payload["webhook_url"] = webhook_url
@@ -211,11 +230,11 @@ async def create_topup(user: dict = Depends(get_current_user)):
         raise HTTPException(status_code=502, detail="The payment provider returned invalid checkout details.")
     await db.ai_credit_topups.insert_one({
         "user_id": user["id"], "provider": "zapupi", "provider_order_id": provider_order_id,
-        "amount": TOPUP_AMOUNT, "credits_milli": TOPUP_MILLI, "status": "pending",
+        "amount": float(amount), "credits_milli": credits_milli, "status": "pending",
         "payment_url": payment_url, "created_at": _now(),
     })
     await audit_log("ai_credit_topup_created", user["id"], user.get("email"), "ai_credit_topup", provider_order_id)
-    return {"order_id": provider_order_id, "amount": TOPUP_AMOUNT, "credits": TOPUP_MILLI / 1000, "payment_url": payment_url}
+    return {"order_id": provider_order_id, "amount": float(amount), "credits": credits_milli / 1000, "payment_url": payment_url}
 
 
 @router.get("/topup/{provider_order_id}/status")
@@ -225,7 +244,7 @@ async def topup_status(provider_order_id: str, user: dict = Depends(get_current_
     if not topup:
         raise HTTPException(status_code=404, detail="Top-up not found.")
     if topup.get("status") == "credited":
-        return {"status": "success", "credits_added": TOPUP_MILLI / 1000}
+        return {"status": "success", "credits_added": topup["credits_milli"] / 1000}
     if not _payments_enabled():
         raise HTTPException(status_code=503, detail="Payment verification is currently disabled.")
     provider = await _zap_post("/order-status", {"zap_key": _zap_key(), "order_id": provider_order_id})
@@ -244,7 +263,7 @@ async def topup_status(provider_order_id: str, user: dict = Depends(get_current_
         amount = round(float(provider.get("amount")), 2)
     except (TypeError, ValueError):
         raise HTTPException(status_code=409, detail="Payment amount could not be verified.")
-    if amount != TOPUP_AMOUNT or str(provider.get("environment") or "").strip().lower() not in {"cashier", "zappay"}:
+    if amount != round(float(topup["amount"]), 2) or str(provider.get("environment") or "").strip().lower() not in {"cashier", "zappay"}:
         raise HTTPException(status_code=409, detail="Payment amount or live payment environment does not match.")
     txn_id = str(provider.get("txn_id") or "").strip()
     if not txn_id or txn_id.upper().startswith("DUMMY"):
@@ -269,13 +288,13 @@ async def topup_status(provider_order_id: str, user: dict = Depends(get_current_
                     raise HTTPException(status_code=409, detail="This payment transaction was already used.")
                 await db.ai_credit_wallets.update_one(
                     {"user_id": user["id"]},
-                    {"$inc": {"balance_milli": TOPUP_MILLI}, "$set": {"updated_at": _now()}},
+                    {"$inc": {"balance_milli": int(topup["credits_milli"])}, "$set": {"updated_at": _now()}},
                     session=session,
                 )
                 await db.ai_credit_ledger.insert_one({
                     "operation_id": "topup:" + txn_id, "user_id": user["id"],
-                    "delta_milli": TOPUP_MILLI, "status": "topup",
-                    "description": "AI credit top-up (₹119)", "created_at": _now(),
+                    "delta_milli": int(topup["credits_milli"]), "status": "topup",
+                    "description": f"AI credit top-up (₹{topup['amount']:.2f})", "created_at": _now(),
                 }, session=session)
                 await db.ai_credit_topups.update_one(
                     {"_id": topup["_id"], "user_id": user["id"], "status": "crediting"},
@@ -283,7 +302,7 @@ async def topup_status(provider_order_id: str, user: dict = Depends(get_current_
                 )
     latest = await db.ai_credit_topups.find_one({"_id": topup["_id"], "user_id": user["id"]})
     return {"status": "success" if latest.get("status") == "credited" else "pending",
-            "credits_added": TOPUP_MILLI / 1000 if latest.get("status") == "credited" else 0}
+            "credits_added": int(topup["credits_milli"]) / 1000 if latest.get("status") == "credited" else 0}
 
 
 @router.get("/config")
