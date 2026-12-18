@@ -128,8 +128,44 @@ def _validate_files(files: dict[str, str]) -> None:
         total += len(content.encode("utf-8"))
         if total > MAX_PREVIEW_BYTES:
             raise DaytonaPreviewError("The project is too large for preview.")
-    if "index.html" not in files and "package.json" not in files:
-        raise DaytonaPreviewError("A web preview needs a root index.html or package.json file.")
+    _detect_frontend_root(files)
+
+
+def _detect_frontend_root(files: dict[str, str]) -> tuple[str, str | None]:
+    """Find the frontend app directory without confusing backend manifests for it."""
+    preferred_roots = ("", "frontend", "client", "web", "app")
+    for root in preferred_roots:
+        package_path = f"{root}/package.json" if root else "package.json"
+        if package_path in files:
+            return root, package_path
+
+    package_paths = sorted(
+        path for path in files
+        if path.endswith("/package.json") and path.count("/") == 1
+    )
+    if len(package_paths) == 1:
+        package_path = package_paths[0]
+        return package_path.rsplit("/", 1)[0], package_path
+
+    for root in preferred_roots:
+        html_path = f"{root}/index.html" if root else "index.html"
+        if html_path in files:
+            return root, None
+
+    html_paths = sorted(
+        path for path in files
+        if path.endswith("/index.html") and path.count("/") == 1
+    )
+    if len(html_paths) == 1:
+        return html_paths[0].rsplit("/", 1)[0], None
+
+    if len(package_paths) > 1 or len(html_paths) > 1:
+        raise DaytonaPreviewError(
+            "The project has multiple possible frontend roots. Keep one frontend package.json or index.html at the project root or in frontend/."
+        )
+    raise DaytonaPreviewError(
+        "A web preview needs an index.html or package.json in the project root or a frontend folder."
+    )
 
 
 def _validate_backend_requirements(content: str) -> None:
@@ -190,18 +226,20 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
                 remote_path = f"{PREVIEW_ROOT}/{relative}"
                 sandbox.fs.write_text(remote_path, content)
 
-            package_json = files.get("package.json")
+            frontend_root, package_json_path = _detect_frontend_root(files)
+            frontend_cwd = f"{PREVIEW_ROOT}/{frontend_root}" if frontend_root else PREVIEW_ROOT
+            package_json = files.get(package_json_path) if package_json_path else None
             build_status = "not_applicable"
             if package_json:
                 runtime_check = sandbox.process.run(
-                    "node --version && npm --version", cwd=PREVIEW_ROOT, timeout=15, execution_timeout=15
+                    "node --version && npm --version", cwd=frontend_cwd, timeout=15, execution_timeout=15
                 )
                 if _result_exit_code(runtime_check) != 0:
                     raise DaytonaPreviewError("This Daytona sandbox image does not include Node.js and npm.")
                 # Lifecycle scripts are disabled during dependency installation.
                 install = sandbox.process.run(
                     "npm install --ignore-scripts --no-audit --no-fund --no-progress",
-                    cwd=PREVIEW_ROOT,
+                    cwd=frontend_cwd,
                     timeout=180,
                     execution_timeout=180,
                 )
@@ -221,7 +259,7 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
                 if build_script:
                     build = sandbox.process.run(
                         "npm run build",
-                        cwd=PREVIEW_ROOT,
+                        cwd=frontend_cwd,
                         timeout=120,
                         execution_timeout=120,
                     )
@@ -278,7 +316,7 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
 
             sandbox.process.start(
                 server_command,
-                cwd=PREVIEW_ROOT,
+                cwd=frontend_cwd,
                 execution_timeout=PREVIEW_LIFETIME_SECONDS,
                 keep_logs="until_cleanup",
                 name="zeroaxis-frontend",
