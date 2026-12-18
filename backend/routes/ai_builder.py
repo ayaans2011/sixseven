@@ -96,8 +96,8 @@ def _extract_html(content: str) -> str:
     return value
 
 
-def _generate_html(prompt: str, existing_html: Optional[str] = None, max_output_tokens: int = 3072) -> str:
-    output_budget = max(2048, min(int(max_output_tokens), 8192))
+def _generate_html(prompt: str, existing_html: Optional[str] = None, max_output_tokens: Optional[int] = None) -> str:
+    output_budget = max(2048, min(int(max_output_tokens or get_max_output_tokens()), 8192))
     provider = os.environ.get("AI_PROVIDER", "gemini").strip().lower()
     model = os.environ.get("AI_MODEL", "").strip()
     if provider == "aicredits":
