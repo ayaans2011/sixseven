@@ -45,3 +45,16 @@ def test_checker_only_parses_sources_and_does_not_run_project_scripts():
     assert '[node, "--check"' in render_sandbox.CHECKER
     assert "npm install" not in render_sandbox.CHECKER
     assert "npm run" not in render_sandbox.CHECKER
+
+
+
+def test_checker_report_controls_pass_or_fail_status():
+    failed = '{"status":"failed","errors":[{"file":"main.py","error":"SyntaxError"}]}'
+    passed = '{"status":"passed","errors":[]}'
+    warnings = '{"status":"passed_with_warnings","warnings":["Node unavailable"]}'
+
+    assert render_sandbox._classify_check_output(0, failed)[0] == "failed"
+    assert render_sandbox._classify_check_output(0, passed)[0] == "passed"
+    assert render_sandbox._classify_check_output(0, warnings)[0] == "passed_with_warnings"
+    assert render_sandbox._classify_check_output(1, passed)[0] == "failed"
+    assert render_sandbox._classify_check_output(0, "not json")[0] == "failed"
