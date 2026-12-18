@@ -499,16 +499,60 @@ export default function AIWorkspace() {
   };
 
   const createLivePreview = async () => {
-    if (!project?.id || project.project_type !== "multi_file") return;
+    if (!project?.id || project.project_type !== "multi_file" || livePreviewLoading) return;
     setLivePreviewLoading(true);
     setLivePreviewUrl("");
+    setAgentSteps([
+      { label: "Saving current files", status: "running", detail: "Saving the latest editor changes." },
+      { label: "Installing dependencies", status: "pending", detail: "Preparing the isolated preview environment." },
+      { label: "Running production build", status: "pending", detail: "Checking the framework build when a build script exists." },
+      { label: "Starting live preview", status: "pending", detail: "Waiting for the app server to become ready." },
+      { label: "Automatic repair", status: "pending", detail: "Only used if the production build fails." },
+    ]);
     try {
-      await api.put(`/ai/projects/${project.id}/files`, { files });
-      const { data } = await api.post(`/ai/projects/${project.id}/preview`);
+      await api.put("/ai/projects/" + project.id + "/files", { files });
+      updateAgentStep("Saving current files", "complete", "Latest source files are saved.");
+      updateAgentStep("Installing dependencies", "running", "Daytona is preparing the isolated environment.");
+      updateAgentStep("Running production build", "running", "Installing packages and running npm run build when configured.");
+      let data;
+      try {
+        const response = await api.post("/ai/projects/" + project.id + "/preview");
+        data = response.data;
+        updateAgentStep("Installing dependencies", "complete", "Project dependencies were installed.");
+        updateAgentStep("Running production build", "complete", data.build_status === "passed" ? "Production build passed." : data.build_status === "no_build_script" ? "No build script is defined; source was prepared for preview." : "No framework build was required.");
+        updateAgentStep("Starting live preview", "complete", "The preview server is ready.");
+        updateAgentStep("Automatic repair", "skipped", "The build succeeded; no repair was needed.");
+      } catch (previewError) {
+        const buildError = formatApiErrorDetail(previewError.response?.data?.detail) || "The isolated build or preview failed.";
+        if (previewError.response?.status !== 502) throw previewError;
+        updateAgentStep("Running production build", "failed", buildError);
+        updateAgentStep("Automatic repair", "running", "The AI is reviewing the build error and preparing a focused repair.");
+        const repairResponse = await api.post("/ai/projects/" + project.id + "/repair", {
+          instruction: "Fix the reported production build or preview startup error. Preserve the existing design, routes, content, features, framework, and working interactions. Make the smallest necessary source changes and return the complete project.",
+          error_message: buildError.slice(0, 7800),
+        });
+        const repairedFiles = repairResponse.data.files || {};
+        const savedRepair = await api.put("/ai/projects/" + project.id + "/files", { files: repairedFiles });
+        const nextFiles = savedRepair.data.files || repairedFiles;
+        setFiles(nextFiles);
+        setActiveFile(Object.keys(nextFiles).sort()[0] || "");
+        updateAgentStep("Automatic repair", "complete", "The AI repair was saved. Retrying the isolated build once.");
+        updateAgentStep("Installing dependencies", "running", "Preparing the repaired project.");
+        updateAgentStep("Running production build", "running", "Verifying the repaired source with a second preview attempt.");
+        const retry = await api.post("/ai/projects/" + project.id + "/preview");
+        data = retry.data;
+        updateAgentStep("Installing dependencies", "complete", "Dependencies were installed for the repaired project.");
+        updateAgentStep("Running production build", "complete", data.build_status === "passed" ? "The repaired production build passed." : "The repaired project has no build script; preview startup succeeded.");
+        updateAgentStep("Starting live preview", "complete", "The repaired app preview is ready.");
+        setAgentConversation((current) => [...current, { role: "assistant", content: "The first build failed. I applied one focused repair, saved the updated files, and the retry succeeded. The live preview is ready." }]);
+      }
       setLivePreviewUrl(data.preview_url || "");
       toast.success("Live preview is ready. It will expire automatically.");
     } catch (error) {
-      toast.error(formatApiErrorDetail(error.response?.data?.detail) || "Could not start the live preview.");
+      const message = formatApiErrorDetail(error.response?.data?.detail) || "Could not build or start the live preview.";
+      updateAgentStep("Starting live preview", "failed", message);
+      setAgentConversation((current) => [...current, { role: "assistant", content: "I couldn't complete the build/preview workflow: " + message }]);
+      toast.error(message);
     } finally { setLivePreviewLoading(false); }
   };
 
