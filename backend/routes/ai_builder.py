@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from database import get_db
 from security import get_current_user, audit_log
-from services.ai_agent import MAX_PROJECT_CHARS, generate_project_files, validate_project_files
+from services.ai_agent import MAX_PROJECT_CHARS, generate_project_files, get_max_output_tokens, groq_fallback_enabled, resolve_provider_model, validate_project_files
 from services.agent_planner import create_agent_plan
 from services.visual_inspector import analyze_screenshot
 
@@ -149,14 +149,14 @@ def _generate_html(prompt: str, existing_html: Optional[str] = None) -> str:
                         {"role": "user", "content": user_prompt},
                     ],
                     "temperature": 0.2,
-                    "max_completion_tokens": 4096,
+                    "max_completion_tokens": get_max_output_tokens(),
                 },
                 timeout=(10, 90),
             )
         else:
             raise HTTPException(status_code=500, detail="Unsupported AI_PROVIDER. Use 'gemini', 'groq', or 'openai'.")
 
-        if provider == "aicredits" and (response.status_code == 429 or response.status_code >= 500):
+        if provider == "aicredits" and groq_fallback_enabled() and (response.status_code == 429 or response.status_code >= 500):
             groq_key = os.environ.get("GROQ_API_KEY", "").strip()
             if groq_key:
                 logger.warning("AICredits temporarily unavailable; trying configured Groq fallback.")
@@ -185,6 +185,21 @@ def _generate_html(prompt: str, existing_html: Optional[str] = None) -> str:
             except (ValueError, AttributeError):
                 provider_error = "Non-JSON provider error"
             logger.error("AI provider request failed: provider=%s model=%s status=%s message=%s", provider, model, response.status_code, str(provider_error)[:300])
+            if provider == "aicredits" and response.status_code == 401:
+                raise HTTPException(status_code=503, detail="AICredits rejected the API key. Check AICREDITS_API_KEY in the backend environment.")
+            if provider == "aicredits" and response.status_code == 402:
+                raise HTTPException(status_code=402, detail="AICredits wallet balance or API-key budget is exhausted. Check the AICredits dashboard before retrying.")
+            if provider == "aicredits" and response.status_code == 403:
+                raise HTTPException(status_code=403, detail="This AICredits API key is not permitted to use the configured model. Check the key's allowed-model settings.")
+            if provider == "aicredits" and response.status_code == 404:
+                raise HTTPException(status_code=503, detail=f"AICredits model '{model}' is unavailable. Set AICREDITS_MODEL to an active chat model ID from https://api.aicredits.in/v1/models.")
+            if response.status_code == 429:
+                retry_after = response.headers.get("Retry-After", "60")
+                try:
+                    wait_seconds = max(1, min(int(float(retry_after)), 3600))
+                except (TypeError, ValueError):
+                    wait_seconds = 60
+                raise HTTPException(status_code=429, detail=f"The AI provider is rate-limited. Please wait about {wait_seconds} seconds before retrying.", headers={"Retry-After": str(wait_seconds)})
             if response.status_code == 503 and provider == "gemini":
                 raise HTTPException(status_code=503, detail="Gemini is temporarily busy. ZEROAXIS retried automatically; please wait a minute and try again.")
             raise HTTPException(status_code=502, detail="The AI provider could not complete this generation. Check the provider configuration and try again.")
