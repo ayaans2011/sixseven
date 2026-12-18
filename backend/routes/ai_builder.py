@@ -563,24 +563,9 @@ async def inspect_agent_project_screenshots(project_id: str, data: VisualInspect
         "viewport_count": len(reports),
     })
     await audit_log("ai_agent_visual_inspection_batch", user["id"], user.get("email"), "ai_project", project_id)
-    scores = [item["report"]["score"] for item in reports]
-    findings = []
-    for item in reports:
-        for finding in item["report"]["findings"]:
-            findings.append({
-                **finding,
-                "title": f"[{item['viewport']}] {finding['title']}"[:120],
-            })
-    return {
-        "project_id": project_id,
-        "reports": reports,
-        "report": {
-            "score": round(sum(scores) / len(scores)),
-            "summary": " | ".join(f"{item['viewport']}: {item['report']['summary']}" for item in reports)[:1000],
-            "findings": findings[:12],
-            "limitations": "AI visual estimates from user-supplied screenshots only. This does not run browser interaction, accessibility, or automated responsive tests.",
-        },
-    }
+    from services.visual_inspector import combine_viewport_reports
+    combined = combine_viewport_reports(reports)
+    return {"project_id": project_id, "reports": reports, "report": combined}
 
 
 @router.get("/projects/{project_id}/files")
