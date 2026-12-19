@@ -13,6 +13,7 @@ from routes.ai_credits import refund_credits
 
 logger = logging.getLogger(__name__)
 POLL_SECONDS = 2
+HEARTBEAT_SECONDS = 60
 STALE_AFTER = timedelta(minutes=10)
 
 
@@ -70,7 +71,7 @@ async def process_claimed_generation_job(db, job):
         async def heartbeat():
             while not heartbeat_stopped.is_set():
                 try:
-                    await asyncio.wait_for(heartbeat_stopped.wait(), timeout=60)
+                    await asyncio.wait_for(heartbeat_stopped.wait(), timeout=HEARTBEAT_SECONDS)
                 except asyncio.TimeoutError:
                     result = await db.ai_generation_jobs.update_one(
                         {"_id": job_id, "status": "running"},
