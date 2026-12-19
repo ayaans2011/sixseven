@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { LayoutDashboard, Users, FileText, ShoppingBag, CreditCard, Server, Bell, ClipboardList, Settings, Download, Upload, Paperclip, Trash2, Search, BarChart3, ArrowRightCircle, MessageCircle, Tag, AlertTriangle, Sparkles } from "lucide-react";
 import MessagesThread from "@/components/MessagesThread";
 import AIWorkspace from "@/pages/AIWorkspace";
+import AdminAIControls from "@/pages/AdminAIControls";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 
@@ -1059,6 +1060,7 @@ export default function AdminDashboard() {
     { to: "/admin", label: "Dashboard", icon: LayoutDashboard, end: true },
     { to: "/admin/ai-testing", label: "AI Testing", icon: Sparkles },
     { to: "/admin/ai-analytics", label: "AI Billing & Usage", icon: BarChart3 },
+    { to: "/admin/ai-controls", label: "AI Finance & Controls", icon: CreditCard },
     { to: "/admin/customers", label: "Customers", icon: Users },
     { to: "/admin/enquiries", label: "Enquiries", icon: FileText },
     { to: "/admin/support", label: "Support Tickets", icon: MessageCircle },
@@ -1100,6 +1102,7 @@ export default function AdminDashboard() {
             <Route index element={<Dash />} />
             <Route path="ai-testing" element={<AIWorkspace adminTesting />} />
             <Route path="ai-analytics" element={<AIAnalytics />} />
+            <Route path="ai-controls" element={<AdminAIControls />} />
             <Route path="customers" element={<Customers />} />
             <Route path="enquiries" element={<Enquiries />} />
             <Route path="support" element={<SupportTicketsAdmin />} />

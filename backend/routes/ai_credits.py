@@ -35,9 +35,13 @@ class TopupRequest(BaseModel):
     amount_inr: Decimal = Field(ge=10, le=50000, max_digits=7, decimal_places=2)
 
 
-def _topup_credits_milli(amount: Decimal) -> int:
+def _topup_credits_milli(amount: Decimal, offer: dict | None = None) -> int:
+    settings = offer or {}
+    threshold = Decimal(str(settings.get("threshold_inr", BONUS_THRESHOLD_INR)))
+    rate = Decimal(str(settings.get("bonus_percent", BONUS_RATE * 100))) / Decimal(100)
+    enabled = settings.get("enabled", True)
     base = amount * TOKEN_EQUIVALENTS_PER_RUPEE * 1000
-    bonus = (base * BONUS_RATE) if amount > BONUS_THRESHOLD_INR else Decimal(0)
+    bonus = (base * rate) if enabled and amount > threshold else Decimal(0)
     return int((base + bonus).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
 
 
@@ -188,11 +192,47 @@ async def record_ai_usage(user_id: str, operation_id: str, operation: str, provi
             upsert=True,
         )
         return
-    # This is an operator-configured blended estimate, not a provider invoice.
-    rate = Decimal(os.environ.get("AI_PROVIDER_COST_PER_MILLION_INR", "80.05"))
-    gst_rate = Decimal(os.environ.get("AI_PROVIDER_GST_RATE", "18"))
-    cost_ex = (Decimal(total_tokens) * rate / Decimal(1_000_000)).quantize(Decimal("0.000001"))
-    gst = (cost_ex * gst_rate / Decimal(100)).quantize(Decimal("0.000001"))
+    # Prefer AICredits' official live model catalogue: input and output INR rates differ.
+    catalog_row = await db.ai_credit_model_catalog.find_one({"key": "latest"}, {"_id": 0})
+    if not catalog_row:
+        try:
+            async with httpx.AsyncClient(timeout=10) as client:
+                catalog_response = await client.get("https://api.aicredits.in/api/models")
+                catalog_response.raise_for_status()
+                catalog_payload = catalog_response.json()
+            catalog_models_fresh = []
+            for item in catalog_payload.get("data", []) if isinstance(catalog_payload, dict) else []:
+                if not isinstance(item, dict):
+                    continue
+                catalog_models_fresh.append({
+                    "id": item.get("id"),
+                    "input_cost_per_token_inr": item.get("input_cost_per_token_inr"),
+                    "output_cost_per_token_inr": item.get("output_cost_per_token_inr"),
+                })
+            if catalog_models_fresh:
+                catalog_row = {"models": catalog_models_fresh}
+                await db.ai_credit_model_catalog.update_one(
+                    {"key": "latest"}, {"$set": {"key": "latest", **catalog_row, "fetched_at": _now()}}, upsert=True
+                )
+        except Exception:
+            logger.warning("AICredits model catalogue refresh failed; using configured fallback rate")
+    catalog_models = catalog_row.get("models", []) if catalog_row else []
+    model_row = next((item for item in catalog_models if item.get("id") == model), None)
+    cost_ex = Decimal("0")
+    gst = Decimal("0")
+    cost_status = "official_catalog_rate_estimate"
+    if model_row and model_row.get("input_cost_per_token_inr") is not None and model_row.get("output_cost_per_token_inr") is not None:
+        input_rate = Decimal(str(model_row["input_cost_per_token_inr"]))
+        output_rate = Decimal(str(model_row["output_cost_per_token_inr"]))
+        cost_ex = (Decimal(input_tokens) * input_rate + Decimal(output_tokens) * output_rate).quantize(Decimal("0.000001"))
+        # AICredits catalog rates are already expressed as the INR request charge; do not add GST again.
+    else:
+        # Backward-compatible fallback is clearly marked as a blended estimate.
+        rate = Decimal(os.environ.get("AI_PROVIDER_COST_PER_MILLION_INR", "80.05"))
+        gst_rate = Decimal(os.environ.get("AI_PROVIDER_GST_RATE", "18"))
+        cost_ex = (Decimal(total_tokens) * rate / Decimal(1_000_000)).quantize(Decimal("0.000001"))
+        gst = (cost_ex * gst_rate / Decimal(100)).quantize(Decimal("0.000001"))
+        cost_status = "estimated_from_configured_blended_rate_catalog_unavailable"
     await db.ai_provider_usage.update_one(
         {"operation_id": operation_id},
         {"$setOnInsert": {
@@ -201,7 +241,7 @@ async def record_ai_usage(user_id: str, operation_id: str, operation: str, provi
             "input_tokens": input_tokens, "output_tokens": output_tokens,
             "total_tokens": total_tokens, "cost_ex_gst_inr": float(cost_ex),
             "gst_inr": float(gst), "cost_inc_gst_inr": float(cost_ex + gst),
-            "cost_status": "estimated_from_configured_blended_rate", "created_at": _now(),
+            "cost_status": cost_status, "created_at": _now(),
         }},
         upsert=True,
     )
@@ -216,10 +256,15 @@ async def wallet(user: dict = Depends(get_current_user)):
     if _admin(user):
         return {"is_admin": True, "unlimited": True, "balance": None, "welcome_credits": 0}
     balance = await get_balance_milli(user["id"])
+    offer_row = await get_db().ai_credit_settings.find_one({"key": "topup_offer"}, {"_id": 0})
+    offer = offer_row.get("value", {}) if offer_row else {}
     return {"is_admin": False, "unlimited": False, "balance": round(balance / 1000, 3),
             "welcome_credits": 50, "token_equivalents_per_rupee": TOKEN_EQUIVALENTS_PER_RUPEE,
-            "bonus_threshold_inr": float(BONUS_THRESHOLD_INR), "bonus_rate_percent": 10,
-            "minimum_topup_inr": float(MIN_TOPUP_INR), "maximum_topup_inr": float(MAX_TOPUP_INR),
+            "bonus_threshold_inr": float(offer.get("threshold_inr", BONUS_THRESHOLD_INR)),
+            "bonus_rate_percent": float(offer.get("bonus_percent", 10)),
+            "bonus_enabled": bool(offer.get("enabled", True)),
+            "minimum_topup_inr": float(offer.get("minimum_topup_inr", MIN_TOPUP_INR)),
+            "maximum_topup_inr": float(offer.get("maximum_topup_inr", MAX_TOPUP_INR)),
             "payments_enabled": _payments_enabled()}
 
 
@@ -244,7 +289,13 @@ async def create_topup(data: TopupRequest, user: dict = Depends(get_current_user
     if not _payments_enabled():
         raise HTTPException(status_code=503, detail="Credit purchases are not enabled yet. The account owner must complete payment setup and approval.")
     amount = data.amount_inr.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-    credits_milli = _topup_credits_milli(amount)
+    offer_row = await db.ai_credit_settings.find_one({"key": "topup_offer"}, {"_id": 0})
+    offer = offer_row.get("value", {}) if offer_row else {}
+    min_amount = Decimal(str(offer.get("minimum_topup_inr", MIN_TOPUP_INR)))
+    max_amount = Decimal(str(offer.get("maximum_topup_inr", MAX_TOPUP_INR)))
+    if amount < min_amount or amount > max_amount:
+        raise HTTPException(status_code=400, detail=f"Top-up amount must be between ₹{min_amount} and ₹{max_amount}.")
+    credits_milli = _topup_credits_milli(amount, offer)
     db = get_db()
     await ensure_wallet(user["id"])
     # Reuse only a checkout for the exact same amount. A pending ₹100 order
