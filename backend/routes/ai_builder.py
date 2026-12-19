@@ -1217,7 +1217,7 @@ async def _execute_autonomous_repair(project_id: str, user: dict, job_id: Option
             return {"project_id": project_id, "status": "cancelled", "files_saved": False, "message": "Repair cancelled before the next AI repair. Original files were preserved.", "repair_attempts": validation_number, "validation_history": validation_history}
         await update_job("ai_repair", f"AI is preparing repair attempt {validation_number + 1} of {MAX_AUTONOMOUS_REPAIR_ATTEMPTS}.", repair_attempts=validation_number, validation_history=validation_history)
         repair_cost = MULTIFILE_REVISION_COST
-        operation_id = await _reserve_ai_credits(user, repair_cost, "Autonomous AI project repair")
+        operation_id = await _reserve_ai_credits(user, repair_cost, "Autonomous AI project repair", project.get("prompt", ""), len(candidate_files))
         repair_prompt = (
             "You are repairing a generated web application. Fix the concrete build/runtime/browser-test failures below. "
             "Preserve the existing framework, architecture, visual design, routes, and working features. "
