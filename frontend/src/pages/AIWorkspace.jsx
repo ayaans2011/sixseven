@@ -361,11 +361,23 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
         if (queued.credit_balance != null) setCreditBalance(queued.credit_balance);
         updateAgentStep("Generating project files", "running", "Generation is running in the background. You can wait here while the job continues.");
         let result = null;
+        let resumedCheckpointJob = false;
         const deadline = Date.now() + 15 * 60 * 1000;
         while (Date.now() < deadline) {
           await new Promise((resolve) => window.setTimeout(resolve, 2500));
           const { data: status } = await api.get(`/ai/agent/generate/${queued.job_id}`);
           if (status.status === "failed") {
+            if (status.can_retry && !resumedCheckpointJob) {
+              resumedCheckpointJob = true;
+              updateAgentStep(
+                "Generating project files",
+                "running",
+                `A generation attempt failed. Resuming from ${status.completed_files} saved files.`
+              );
+              const { data: resumed } = await api.post(`/ai/agent/generate/${queued.job_id}/retry`);
+              if (resumed.credit_balance != null) setCreditBalance(resumed.credit_balance);
+              continue;
+            }
             throw new Error(status.message || "The AI could not complete this project.");
           }
           if (status.status === "completed" && status.project) {
