@@ -80,6 +80,64 @@ def _choose_style(prompt: str, site_type: str) -> str:
     return "minimal"
 
 
+
+def _infer_audience(prompt: str, site_type: str) -> str:
+    if _contains(prompt, "student", "students", "school", "education", "course", "learning"):
+        return "Students and learners; prioritize clarity, approachable language and easy discovery."
+    if _contains(prompt, "small business", "local business", "shop owner", "restaurant owner"):
+        return "Local customers and small-business operators; prioritize trust, location clarity and direct contact."
+    if _contains(prompt, "developer", "engineer", "technical", "api", "saas"):
+        return "Professionals evaluating a technical product; prioritize precise value, proof and efficient workflows."
+    if site_type == "e-commerce":
+        return "Shoppers comparing products; prioritize product discovery, confidence and a clear purchase path."
+    if site_type == "restaurant":
+        return "People deciding where and what to eat; prioritize menu, atmosphere, location and booking/contact."
+    if site_type == "creative portfolio":
+        return "Potential clients and collaborators; prioritize standout work, craft and a clear enquiry path."
+    return "First-time visitors; make the offer, audience and next step immediately understandable."
+
+
+def _choose_layout(prompt: str, site_type: str) -> str:
+    if _contains(prompt, "bento", "bento grid"):
+        return "bento"
+    if _contains(prompt, "editorial", "magazine", "storytelling"):
+        return "editorial"
+    if _contains(prompt, "split screen", "split-screen", "two column hero"):
+        return "split-screen"
+    if _contains(prompt, "one page", "single page", "one-page"):
+        return "single-page"
+    return {"dashboard": "app-shell", "e-commerce": "commerce-catalog", "restaurant": "image-led-hospitality", "creative portfolio": "project-led-portfolio", "agency": "editorial-services", "saas": "product-led-saas"}.get(site_type, "conversion-led")
+
+
+def _infer_primary_goal(prompt: str, site_type: str) -> str:
+    if _contains(prompt, "book", "booking", "reservation", "appointment"):
+        return "Get visitors to complete a booking or appointment enquiry."
+    if _contains(prompt, "buy", "purchase", "checkout", "cart"):
+        return "Help visitors confidently select and purchase a product."
+    if _contains(prompt, "sign up", "signup", "register", "subscription", "free trial"):
+        return "Convert qualified visitors into registrations or trial users."
+    if _contains(prompt, "contact", "enquiry", "inquiry", "quote"):
+        return "Turn interested visitors into clear contact or quote enquiries."
+    if site_type == "restaurant":
+        return "Help visitors explore the menu and decide to visit or contact the restaurant."
+    if site_type == "creative portfolio":
+        return "Showcase selected work and generate qualified project enquiries."
+    if site_type == "dashboard":
+        return "Help users understand key information and complete frequent tasks."
+    return "Explain the value quickly and guide visitors to one clear next action."
+
+
+def _page_sections(site_type: str) -> list[str]:
+    sections = {
+        "restaurant": ["Hero with atmosphere and booking/contact action", "Menu highlights", "Story or provenance", "Location and opening information", "Final reservation/contact action"],
+        "creative portfolio": ["Distinctive introduction", "Selected work with context", "Capabilities or process", "About and credibility", "Project enquiry"],
+        "dashboard": ["Application navigation", "At-a-glance metrics with clear labels", "Primary task or data view", "Recent activity", "Helpful empty/loading/error states"],
+        "e-commerce": ["Store proposition and featured collection", "Category/product discovery", "Product cards with useful details", "Trust and delivery information", "Clear cart/checkout path"],
+        "saas": ["Product promise and primary action", "Problem-to-outcome explanation", "Product workflow or feature demonstration", "Proof only when supplied", "Pricing/FAQ when requested", "Final conversion action"],
+        "agency": ["Clear positioning", "Selected services", "Case studies or work examples", "Process and differentiators", "Enquiry action"],
+    }
+    return sections.get(site_type, ["Clear value proposition and primary action", "Core benefits or content", "How it works or key information", "Trust-building details without fabricated claims", "Relevant FAQ or supporting information", "Final next action"])
+
 def build_design_brief(prompt: str) -> dict[str, Any] | None:
     """Return a compact design brief for web requests; None for non-web projects."""
     request = (prompt or "").strip()
@@ -103,6 +161,9 @@ def build_design_brief(prompt: str) -> dict[str, Any] | None:
 
     style = _choose_style(request, site_type)
     tokens = dict(STYLE_RULES[style])
+    audience = _infer_audience(request, site_type)
+    layout_archetype = _choose_layout(request, site_type)
+    primary_goal = _infer_primary_goal(request, site_type)
 
     # Honor explicit hexadecimal brand colors instead of silently replacing them.
     supplied_colors = re.findall(r"(?<![\w])#[0-9a-fA-F]{6}(?![\w])", request)
@@ -127,13 +188,28 @@ def build_design_brief(prompt: str) -> dict[str, Any] | None:
     return {
         "site_type": site_type,
         "visual_style": style,
-        "design_tokens": css_variables,
+        "audience": audience,
+        "primary_goal": primary_goal,
         "layout": {
+            "archetype": layout_archetype,
             "content_max_width": "1200px",
             "reading_max_width": "68ch",
             "spacing_scale": ["4px", "8px", "12px", "16px", "24px", "32px", "48px", "64px", "96px", "128px"],
             "grid": "Choose an intentional editorial, asymmetric, split-screen, bento, dashboard, or commerce composition that fits the product; do not default every section to identical cards.",
             "page_rhythm": "Create a distinctive first viewport, then vary section density and composition. Use generous whitespace around important content and tighter spacing for related controls.",
+            "responsive_strategy": "Use a deliberate desktop composition, then recompose content for tablet and mobile rather than merely shrinking the desktop layout.",
+            "section_sequence": _page_sections(site_type),
+        },
+        "content_strategy": [
+            "Write concise, specific copy for the inferred audience; make the value proposition understandable without scrolling.",
+            "Use one dominant primary action and a visually quieter secondary action where useful.",
+            "Give every section a distinct information purpose; remove sections that do not support the visitor goal.",
+            "Use realistic sample content only where needed and never fabricate proof, testimonials, metrics or integrations.",
+        ],
+        "typography_direction": {
+            "hierarchy": "Use a clear display heading, readable body size, restrained metadata and consistent line heights.",
+            "measure": "Keep long-form reading near 60–70 characters per line; use shorter line lengths for hero copy.",
+            "pairing": "Use no more than two font families and prefer robust system fallbacks if external fonts are unavailable.",
         },
         "art_direction": [
             "Infer a specific visual concept from the business, audience and content; avoid generic AI-template appearance.",
@@ -197,6 +273,13 @@ def format_design_guidance(prompt: str) -> str:
     return (
         "\n\nVISUAL DESIGN BRIEF (follow this as the project's shared design system):\n"
         + json.dumps(brief, ensure_ascii=False, separators=(",", ":"))
+        + "\n\nAUDIENCE AND CONVERSION GOAL:\n"
+        + "Audience: " + brief["audience"] + "\n"
+        + "Primary goal: " + brief["primary_goal"] + "\n"
+        + "Layout archetype: " + brief["layout"]["archetype"] + "\n"
+        + "Suggested section sequence: " + " -> ".join(brief["layout"]["section_sequence"])
+        + "\n\nCONTENT STRATEGY:\n"
+        + "\n".join("- " + rule for rule in brief["content_strategy"])
         + "\n\nART DIRECTION:\n"
         + "\n".join("- " + rule for rule in brief["art_direction"])
         + "\n\nINTERACTION CONTRACT:\n"
