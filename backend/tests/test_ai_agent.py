@@ -383,3 +383,53 @@ def test_generate_project_files_returns_clear_error_after_two_invalid_manifests(
         ai_agent.generate_project_files("Create a simple website.")
     assert exc.value.status_code == 502
     assert "after two attempts" in exc.value.detail
+
+
+
+def test_generate_project_files_escalates_token_budget_after_truncated_file(monkeypatch):
+    import services.ai_agent as ai_agent
+
+    usage = {"input_tokens": 2, "output_tokens": 3, "total_tokens": 5}
+    responses = iter([
+        ('{"files":{"index.html":"Home page"}}', usage, "gemini", "test-model"),
+        ('{"files":{"index.html":"<html><body>unfinished', usage, "gemini", "test-model"),
+        ('{"files":{"index.html":"<!doctype html><html><body>Complete page</body></html>"}}', usage, "gemini", "test-model"),
+    ])
+    budgets = []
+
+    def fake_request(prompt, max_output_tokens=None, return_usage=False):
+        budgets.append(max_output_tokens)
+        assert return_usage is True
+        return next(responses)
+
+    monkeypatch.setattr(ai_agent, "_request_project_json", fake_request)
+    files, total_usage, provider, model = ai_agent.generate_project_files(
+        "Create a website.", max_output_tokens=16000, return_usage=True
+    )
+
+    assert "Complete page" in files["index.html"]
+    assert budgets == [4096, 8192, 16000]
+    # Usage from the failed/truncated response is still counted.
+    assert total_usage == {"input_tokens": 6, "output_tokens": 9, "total_tokens": 15}
+    assert provider == "gemini"
+    assert model == "test-model"
+
+
+def test_generate_project_files_never_exceeds_hard_output_budget(monkeypatch):
+    import services.ai_agent as ai_agent
+
+    usage = {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
+    responses = iter([
+        ('{"files":{"index.html":"Home"}}', usage, "gemini", "test-model"),
+        ('{"files":{"index.html":"<html>Complete</html>"}}', usage, "gemini", "test-model"),
+    ])
+    budgets = []
+
+    def fake_request(prompt, max_output_tokens=None, return_usage=False):
+        budgets.append(max_output_tokens)
+        return next(responses)
+
+    monkeypatch.setattr(ai_agent, "_request_project_json", fake_request)
+    result = ai_agent.generate_project_files("Create a website.", max_output_tokens=50000)
+    assert "index.html" in result
+    assert budgets == [8192, 16000]
