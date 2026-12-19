@@ -234,5 +234,5 @@ def test_initial_multi_file_generation_refund_amount_matches_complexity_reservat
     # The worker refunds this persisted amount if a queued generation fails.
     # It must include the same workload multiplier charged by _reserve_ai_credits.
     assert _multi_file_generation_credit_cost("Create a simple one-page brochure website") == 12_000
-    assert _multi_file_generation_credit_cost("Build a fullstack dashboard with authentication and database") == 72_000
-    assert _multi_file_generation_credit_cost("Build a fullstack dashboard with authentication and database", is_admin=True) == 0
+    assert _multi_file_generation_credit_cost("Build a fullstack dashboard with authentication, database and booking") == 72_000
+    assert _multi_file_generation_credit_cost("Build a fullstack dashboard with authentication, database and booking", is_admin=True) == 0
