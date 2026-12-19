@@ -146,3 +146,27 @@ def test_provider_failure_persists_safe_diagnostic_code_and_refunds(monkeypatch)
     assert failed_update["error_code"] == "provider_rate_limited"
     assert failed_update["status"] == "failed"
     assert refunds
+
+
+
+def test_generation_worker_persists_checkpoint_after_each_file(monkeypatch):
+    db = FakeDatabase()
+    job = make_job()
+    async def record_usage(**kwargs):
+        return None
+    def generate(_prompt, _budget, _usage, existing_files, on_file_complete):
+        on_file_complete("index.html", "<html>home</html>", {"index.html": "<html>home</html>"})
+        on_file_complete("about.html", "<html>about</html>", {
+            "index.html": "<html>home</html>", "about.html": "<html>about</html>"
+        })
+        return ({"index.html": "<html>home</html>", "about.html": "<html>about</html>"}, {"total_tokens": 2}, "mock", "test")
+    monkeypatch.setattr(worker, "generate_project_files", generate)
+    monkeypatch.setattr("routes.ai_credits.record_ai_usage", record_usage)
+    result = asyncio.run(worker.process_claimed_generation_job(db, job))
+    assert result == "completed"
+    checkpoint_updates = [
+        update["$set"] for _, update in db.ai_generation_jobs.updates
+        if "checkpoint_files" in update.get("$set", {})
+    ]
+    assert len(checkpoint_updates) == 2
+    assert checkpoint_updates[-1]["completed_files"] == 2
