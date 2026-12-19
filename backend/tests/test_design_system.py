@@ -61,3 +61,31 @@ def test_design_brief_enforces_consistent_professional_control_sizing():
     assert any("44px minimum height" in rule for rule in rules)
     assert any("Inputs, selects and textareas" in rule for rule in rules)
     assert any("restrained spacing rhythm" in rule for rule in rules)
+
+
+def test_design_intelligence_infers_audience_goal_and_layout_for_restaurant():
+    brief = build_design_brief("Build a restaurant website with online reservations")
+    assert "People deciding where and what to eat" in brief["audience"]
+    assert "booking" in brief["primary_goal"].lower()
+    assert brief["layout"]["archetype"] == "image-led-hospitality"
+    assert "Menu highlights" in brief["layout"]["section_sequence"]
+
+
+def test_design_intelligence_respects_explicit_layout_direction():
+    brief = build_design_brief("Create a playful SaaS website using a bento grid")
+    assert brief["visual_style"] == "playful"
+    assert brief["layout"]["archetype"] == "bento"
+
+
+def test_design_intelligence_selects_commerce_conversion_path():
+    brief = build_design_brief("Create an ecommerce website with a shopping cart and checkout")
+    assert brief["layout"]["archetype"] == "commerce-catalog"
+    assert "purchase" in brief["primary_goal"].lower()
+
+
+def test_design_intelligence_formats_audience_and_section_sequence():
+    guidance = format_design_guidance("Create a portfolio website for a photographer")
+    assert "AUDIENCE AND CONVERSION GOAL" in guidance
+    assert "project-led-portfolio" in guidance
+    assert "Selected work with context" in guidance
+    assert "CONTENT STRATEGY" in guidance
