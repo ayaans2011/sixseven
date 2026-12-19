@@ -13,6 +13,7 @@ from routes.ai_credits import refund_credits
 
 logger = logging.getLogger(__name__)
 POLL_SECONDS = 2
+HEARTBEAT_SECONDS = 60
 STALE_AFTER = timedelta(minutes=10)
 
 
@@ -62,11 +63,37 @@ async def process_claimed_generation_job(db, job):
 
             future = asyncio.run_coroutine_threadsafe(write_checkpoint(), loop)
             future.result(timeout=20)
-        files, usage, provider_name, model_name = await asyncio.to_thread(
-            generate_project_files, job["prompt"],
-            max(8192, int(job.get("max_output_tokens") or get_max_output_tokens())), True,
-            checkpoint_files, persist_checkpoint,
-        )
+        # Keep the lease fresh while the synchronous provider call runs in a thread.
+        # Without this heartbeat, another Render instance can reclaim a healthy job
+        # after STALE_AFTER and leave the UI appearing stuck or cause duplicate work.
+        heartbeat_stopped = asyncio.Event()
+
+        async def heartbeat():
+            while not heartbeat_stopped.is_set():
+                try:
+                    await asyncio.wait_for(heartbeat_stopped.wait(), timeout=HEARTBEAT_SECONDS)
+                except asyncio.TimeoutError:
+                    result = await db.ai_generation_jobs.update_one(
+                        {"_id": job_id, "status": "running"},
+                        {"$set": {
+                            "updated_at": _now().isoformat(),
+                            "worker_heartbeat_at": _now().isoformat(),
+                        }},
+                    )
+                    if not result.matched_count:
+                        logger.warning("Generation job lease was lost: job_id=%s", str(job_id))
+                        return
+
+        heartbeat_task = asyncio.create_task(heartbeat())
+        try:
+            files, usage, provider_name, model_name = await asyncio.to_thread(
+                generate_project_files, job["prompt"],
+                max(8192, int(job.get("max_output_tokens") or get_max_output_tokens())), True,
+                checkpoint_files, persist_checkpoint,
+            )
+        finally:
+            heartbeat_stopped.set()
+            await heartbeat_task
         from routes.ai_credits import record_ai_usage
         await record_ai_usage(
             user_id=job["user_id"], operation_id="generation:" + str(job_id),
