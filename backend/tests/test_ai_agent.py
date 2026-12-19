@@ -68,11 +68,17 @@ def test_validate_project_files_rejects_json_without_files_object():
 def test_generate_project_files_retries_invalid_provider_output(monkeypatch):
     import services.ai_agent as ai_agent
 
+    usage = {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}
     responses = iter([
-        "I created your project! this is not valid JSON",
-        '{"files":{"index.html":"<html><body>Recovered</body></html>"}}',
+        ('{"files":{"index.html":"Home page"}}', usage, "gemini", "test-model"),
+        ("I created your project! this is not valid JSON", usage, "gemini", "test-model"),
+        ('{"files":{"index.html":"<html><body>Recovered</body></html>"}}', usage, "gemini", "test-model"),
     ])
-    monkeypatch.setattr(ai_agent, "_request_project_json", lambda prompt, *args, **kwargs: next(responses))
+    monkeypatch.setattr(
+        ai_agent,
+        "_request_project_json",
+        lambda prompt, *args, **kwargs: next(responses),
+    )
     result = ai_agent.generate_project_files("Create a simple website with a home page.")
     assert "index.html" in result
     assert "Recovered" in result["index.html"]
