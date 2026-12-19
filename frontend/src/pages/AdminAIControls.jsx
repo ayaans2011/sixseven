@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import api, { formatApiErrorDetail } from "@/lib/api";
 import { toast } from "sonner";
 
@@ -16,8 +16,8 @@ export default function AdminAIControls() {
   const [events,setEvents] = useState({alerts:[],spans:[]});
   const [adjust,setAdjust] = useState({action:"add",credits:"10",reason:"Customer support adjustment",reference:""});
   const [busy,setBusy] = useState(false);
-  const loadCustomers = async () => { const r=await api.get("/ai/admin/customers",{params:{q}}); setCustomers(r.data); };
-  const load = async () => {
+  const loadCustomers = useCallback(async () => { const r=await api.get("/ai/admin/customers",{params:{q}}); setCustomers(r.data); },[q]);
+  const load = useCallback(async () => {
     setBusy(true);
     try {
       if(tab==="customers") await loadCustomers();
@@ -27,8 +27,8 @@ export default function AdminAIControls() {
       if(tab==="events") { const r=await api.get("/ai/admin/observability"); setEvents(r.data); }
     } catch(e) { toast.error(formatApiErrorDetail(e.response?.data?.detail)||"Could not load admin AI controls."); }
     finally { setBusy(false); }
-  };
-  useEffect(()=>{ load(); },[tab]);
+  },[tab,loadCustomers]);
+  useEffect(()=>{ load(); },[load]);
   const openCustomer = async (c) => {
     setSelected(c); setRecord(null);
     try { const r=await api.get("/ai/admin/customers/"+c.id); setRecord(r.data); }
