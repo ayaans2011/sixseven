@@ -273,6 +273,63 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
 
   useEffect(() => { loadProjects(); }, []);
 
+  useEffect(() => {
+    // A generation job belongs to the server, not this page. Keep its ID locally
+    // so reopening ZEROAXIS can reconnect to the same job instead of starting over.
+    let jobId = "";
+    try { jobId = window.localStorage.getItem("zeroaxis.activeGenerationJobId") || ""; } catch { /* Storage may be unavailable. */ }
+    if (!jobId) return undefined;
+    let stopped = false;
+    let timer;
+    setLoading(true);
+    setAgentSteps([
+      { label: "Reconnecting to generation", status: "running", detail: "Restoring the generation job that was already submitted." },
+      { label: "Generating project files", status: "running", detail: "Checking the server-side job status." },
+    ]);
+    const poll = async () => {
+      try {
+        const { data } = await api.get(`/ai/agent/generate/${encodeURIComponent(jobId)}`);
+        if (stopped) return;
+        if (data.status === "completed" && data.project) {
+          const restored = { ...data.project, project_type: "multi_file" };
+          setProject(restored);
+          setFiles(data.project.files || {});
+          setActiveFile(Object.keys(data.project.files || {}).sort()[0] || "");
+          setAgentSteps([
+            { label: "Reconnecting to generation", status: "complete", detail: "Reconnected to your saved job." },
+            { label: "Generating project files", status: "complete", detail: `${Object.keys(data.project.files || {}).length} files are ready.` },
+            { label: "Saving the project", status: "complete", detail: "Your project is saved to your account." },
+            { label: "Ready for preview", status: "complete", detail: "Your generated project has been restored." },
+          ]);
+          try { window.localStorage.removeItem("zeroaxis.activeGenerationJobId"); } catch { /* Ignore storage errors. */ }
+          setLoading(false);
+          await loadProjects();
+          toast.success("Your previous generation has finished and was restored.");
+          return;
+        }
+        if (data.status === "failed" || data.status === "cancelled") {
+          try { window.localStorage.removeItem("zeroaxis.activeGenerationJobId"); } catch { /* Ignore storage errors. */ }
+          setErrorMessage(data.message || "The previous generation did not complete.");
+          setAgentSteps([{ label: "Generation stopped", status: "failed", detail: data.message || "The previous generation did not complete." }]);
+          setLoading(false);
+          return;
+        }
+        setAgentSteps([
+          { label: "Reconnecting to generation", status: "complete", detail: "Reconnected to the server-side job." },
+          { label: "Generating project files", status: "running", detail: data.message || "The server is still processing your project." },
+        ]);
+      } catch (error) {
+        if (stopped) return;
+        // A temporary network error must not erase the job ID. Retry when the
+        // browser is online again or the workspace is reopened.
+        setAgentSteps([{ label: "Reconnecting to generation", status: "running", detail: "Connection interrupted. Retrying the saved job…" }]);
+      }
+      if (!stopped) timer = window.setTimeout(poll, 3000);
+    };
+    poll();
+    return () => { stopped = true; window.clearTimeout(timer); };
+  }, []);
+
   const autonomousJobId = autonomousJob?.job_id;
   const autonomousJobStatus = autonomousJob?.status;
 
@@ -393,7 +450,8 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
         }
         const { data: queued } = await api.post("/ai/agent/generate", { prompt: requestText, title: title.trim() || undefined });
         if (queued.credit_balance != null) setCreditBalance(queued.credit_balance);
-        updateAgentStep("Generating project files", "running", "Generation is running in the background. You can wait here while the job continues.");
+        try { window.localStorage.setItem("zeroaxis.activeGenerationJobId", queued.job_id); } catch { /* Server-side generation continues even if local storage is unavailable. */ }
+        updateAgentStep("Generating project files", "running", "Generation is running in the background. You can leave this page and reconnect later.");
         let result = null;
         let resumedCheckpointJob = false;
         const deadline = Date.now() + 15 * 60 * 1000;
@@ -426,6 +484,7 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
           }
         }
         if (!result) throw new Error("This generation is taking longer than expected. Your job may still be running; please reopen the workspace and check again shortly.");
+        try { window.localStorage.removeItem("zeroaxis.activeGenerationJobId"); } catch { /* Ignore storage errors. */ }
         const data = { project: result.project };
         const generatedProject = { ...data.project, project_type: "multi_file" };
         setProject(generatedProject);
