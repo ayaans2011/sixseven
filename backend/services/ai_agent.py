@@ -329,8 +329,8 @@ def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bo
     last_plan_error = None
     for plan_attempt in range(2):
         retry_instruction = (
-            "\\nIMPORTANT: Output exactly one valid JSON object. Its \\\"files\\\" value MUST be an object mapping file paths to short purpose strings. "
-            "Do not return an array, markdown, prose, or source code."
+            '\nIMPORTANT: Output exactly one valid JSON object. Its "files" value MUST be an object mapping file paths to short purpose strings. '
+            'Do not return an array, markdown, prose, or source code.'
             if plan_attempt else ""
         )
         manifest_raw, manifest_usage, provider, model = _request_project_json(
