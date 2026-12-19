@@ -514,7 +514,9 @@ def test_output_limit_uses_compact_recovery_attempt(monkeypatch):
     monkeypatch.setattr(ai_agent, "_request_project_json", fake_request)
     files = ai_agent.generate_project_files("Create a website.", max_output_tokens=8192)
     assert "Compact complete" in files["index.html"]
-    assert len(calls) == 2
+    # One manifest request, one initial file request, then one compact recovery.
+    assert len(calls) == 3
+    assert "COMPACT RECOVERY" in calls[2][0]
 
 
 def test_generate_project_files_persists_each_completed_file(monkeypatch):
