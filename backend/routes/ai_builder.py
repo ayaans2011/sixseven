@@ -528,6 +528,8 @@ async def get_agent_generation_job(job_id: str, user: dict = Depends(get_current
         "stage": job.get("stage", "queued"),
         "message": job.get("message", ""),
     }
+    if job.get("error_code"):
+        response["error_code"] = job["error_code"]
     if job.get("status") == "completed" and job.get("project_id"):
         project = await db.ai_projects.find_one({
             "_id": job["project_id"], "user_id": user["id"], "project_type": "multi_file",

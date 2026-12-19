@@ -4,6 +4,7 @@ Generated files are stored as source only. This module deliberately does not exe
 model-generated code; isolated build/test execution is a later, separately reviewed step.
 """
 import json
+import logging
 import os
 import re
 from typing import Dict
@@ -15,6 +16,23 @@ from services.design_system import format_design_guidance
 MAX_PROJECT_FILES = 50
 MAX_FILE_CHARS = 80_000
 MAX_PROJECT_CHARS = 1_000_000
+logger = logging.getLogger(__name__)
+
+
+def _generation_error_code(status_code: int, detail: str = "") -> str:
+    text = str(detail).lower()
+    if status_code == 429: return "provider_rate_limited"
+    if status_code == 504: return "provider_timeout"
+    if status_code in {401, 403}: return "provider_auth_or_permission"
+    if status_code == 402: return "provider_budget_exhausted"
+    if "output limit" in text or "max_tokens" in text or "response reached" in text: return "output_limit_reached"
+    if any(word in text for word in ("malformed", "incomplete", "invalid", "json")): return "invalid_or_truncated_output"
+    if status_code >= 500: return "provider_error"
+    return "generation_failed"
+
+
+def _is_retryable_generation_error(exc: HTTPException) -> bool:
+    return exc.status_code == 502 and _generation_error_code(exc.status_code, exc.detail) == "invalid_or_truncated_output"
 
 
 def get_max_output_tokens(default: int = 8192) -> int:
@@ -236,14 +254,10 @@ def _request_project_json(prompt: str, max_output_tokens: int | None = None, ret
                 model = fallback_body["model"]
                 provider = "groq-fallback"
         if response.status_code >= 400:
-            try:
-                message = response.json().get("error", {}).get("message", "Provider request failed")
-            except (ValueError, AttributeError):
-                message = "Provider request failed"
-            # Do not log keys or user prompts.
-            import logging
-            logging.getLogger(__name__).error("Agent provider error: provider=%s model=%s status=%s message=%s",
-                                              provider, model, response.status_code, str(message)[:200])
+            # Never log prompts, credentials, or provider response bodies.
+            error_code = _generation_error_code(response.status_code)
+            logger.error("Agent provider request failed: provider=%s model=%s status=%s error_code=%s output_budget=%s",
+                         provider, model, response.status_code, error_code, output_budget)
             if provider == "aicredits" and response.status_code == 400:
                 raise HTTPException(status_code=502, detail="AICredits rejected the request parameters. Check that the selected model supports chat completions and the configured generation options.")
             if provider == "aicredits" and response.status_code == 401:
@@ -277,26 +291,37 @@ def _request_project_json(prompt: str, max_output_tokens: int | None = None, ret
             parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
             content = "\n".join(part.get("text", "") for part in parts if isinstance(part, dict))
             if finish_reason == "MAX_TOKENS":
-                raise HTTPException(status_code=502, detail="The AI response reached its output limit before the project was complete. Increase the generation token budget or use a smaller project request.")
+                logger.warning("Agent provider output truncated: provider=%s model=%s finish_reason=%s output_tokens=%s output_budget=%s", provider, model, finish_reason, usage["output_tokens"], output_budget)
+                raise HTTPException(status_code=502, detail="The AI response reached its output limit before the project was complete. The configured token ceiling was reached; use a smaller project request or a model with a larger output limit.")
         else:
-            content = payload.get("choices", [{}])[0].get("message", {}).get("content", "")
+            choices = payload.get("choices") or []
+            choice = choices[0] if choices and isinstance(choices[0], dict) else {}
+            content = (choice.get("message") or {}).get("content", "")
+            finish_reason = choice.get("finish_reason")
             usage_data = payload.get("usage") or {}
             usage = {"input_tokens": int(usage_data.get("prompt_tokens", 0) or 0),
                      "output_tokens": int(usage_data.get("completion_tokens", 0) or 0),
                      "total_tokens": int(usage_data.get("total_tokens", 0) or 0)}
         if not usage["total_tokens"]:
             usage["total_tokens"] = usage["input_tokens"] + usage["output_tokens"]
+        if finish_reason == "length":
+            logger.warning("Agent provider output truncated: provider=%s model=%s finish_reason=%s output_tokens=%s output_budget=%s", provider, model, finish_reason, usage["output_tokens"], output_budget)
+            raise HTTPException(status_code=502, detail="The AI response reached its output limit before the project was complete. The configured token ceiling was reached; use a smaller project request or a model with a larger output limit.")
         if not content:
+            logger.warning("Agent provider returned empty content: provider=%s model=%s finish_reason=%s", provider, model, finish_reason)
             raise HTTPException(status_code=502, detail="The AI provider returned an empty project.")
         return (content, usage, provider, model) if return_usage else content
     except HTTPException:
         raise
-    except requests.Timeout:
-        raise HTTPException(status_code=504, detail="Project generation timed out. Try a smaller request.")
-    except requests.RequestException:
-        raise HTTPException(status_code=502, detail="Could not reach the AI provider. Please try again.")
-    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
-        raise HTTPException(status_code=502, detail="The AI provider returned an unreadable response.")
+    except requests.Timeout as exc:
+        logger.warning("Agent provider timeout: provider=%s model=%s output_budget=%s", provider, model, output_budget)
+        raise HTTPException(status_code=504, detail="Project generation timed out. Try a smaller request.") from exc
+    except requests.RequestException as exc:
+        logger.warning("Agent provider transport failure: provider=%s model=%s exception=%s", provider, model, type(exc).__name__)
+        raise HTTPException(status_code=502, detail="Could not reach the AI provider. Please try again.") from exc
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+        logger.warning("Agent provider response parsing failure: provider=%s model=%s exception=%s", provider, model, type(exc).__name__)
+        raise HTTPException(status_code=502, detail="The AI provider returned an unreadable response.") from exc
 
 
 def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bool = False):
@@ -358,9 +383,12 @@ def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bo
             last_plan_error = None
             break
         except HTTPException as exc:
-            if exc.status_code != 502:
+            logger.warning("Agent generation manifest failed: provider=%s model=%s attempt=%s output_budget=%s error_code=%s", provider, model, plan_attempt + 1, manifest_budget, _generation_error_code(exc.status_code, exc.detail))
+            if not _is_retryable_generation_error(exc):
                 raise
             last_plan_error = exc
+            if plan_attempt == 1:
+                break
     if planned is None:
         raise HTTPException(
             status_code=502,
@@ -381,6 +409,7 @@ def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bo
         )
         last_error = None
         for attempt in range(2):
+            file_provider, file_model = provider, model
             try:
                 # A complete source file often needs substantially more than 4K
                 # output tokens. Start with 8K and escalate the retry to the
@@ -403,7 +432,9 @@ def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bo
                 break
             except HTTPException as exc:
                 last_error = exc
-                if exc.status_code != 502 or attempt == 1:
+                error_code = _generation_error_code(exc.status_code, exc.detail)
+                logger.warning("Agent generation file failed: provider=%s model=%s file=%s attempt=%s output_budget=%s error_code=%s status=%s", file_provider, file_model, path, attempt + 1, file_budget, error_code, exc.status_code)
+                if not _is_retryable_generation_error(exc) or attempt == 1:
                     raise
         if last_error:
             raise last_error

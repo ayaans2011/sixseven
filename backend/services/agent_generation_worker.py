@@ -6,7 +6,9 @@ from datetime import datetime, timedelta, timezone
 from pymongo import ReturnDocument
 
 from database import get_db
-from services.ai_agent import generate_project_files, get_max_output_tokens
+from fastapi import HTTPException
+
+from services.ai_agent import generate_project_files, get_max_output_tokens, _generation_error_code
 from routes.ai_credits import refund_credits
 
 logger = logging.getLogger(__name__)
@@ -76,6 +78,15 @@ async def process_claimed_generation_job(db, job):
     except Exception as exc:
         message = getattr(exc, "detail", None) or "The AI could not finish this project. Please try again."
         message = str(message)[:500]
+        error_code = (
+            _generation_error_code(exc.status_code, message)
+            if isinstance(exc, HTTPException)
+            else "generation_internal_error"
+        )
+        logger.error(
+            "Agent generation job failed: job_id=%s error_code=%s exception_type=%s",
+            str(job_id), error_code, type(exc).__name__,
+        )
         if job.get("credit_operation_id") and job.get("credit_cost_milli"):
             try:
                 await refund_credits(
@@ -88,10 +99,10 @@ async def process_claimed_generation_job(db, job):
             {"_id": job_id},
             {"$set": {
                 "status": "failed", "stage": "failed", "message": message,
+                "error_code": error_code,
                 "updated_at": _now().isoformat(),
             }},
         )
-        logger.exception("Agent generation job failed: job_id=%s", str(job_id))
         return "failed"
 
 
