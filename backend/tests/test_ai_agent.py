@@ -318,3 +318,68 @@ def test_architecture_guidance_selects_requested_framework():
     guidance = build_project_architecture_guidance("Build a FastAPI backend with routers and services")
     assert "FastAPI" in guidance
     assert "routers" in guidance
+
+
+def test_generate_project_files_retries_invalid_manifest_and_accumulates_usage(monkeypatch):
+    import services.ai_agent as ai_agent
+
+    usage = {"input_tokens": 2, "output_tokens": 3, "total_tokens": 5}
+    responses = iter([
+        ('{"files":[]}', usage, "gemini", "test-model"),
+        ('{"files":{"index.html":"Home page"}}', usage, "gemini", "test-model"),
+        ('{"files":{"index.html":"<html><body>Recovered</body></html>"}}', usage, "gemini", "test-model"),
+    ])
+    prompts = []
+
+    def fake_request(prompt, *args, **kwargs):
+        prompts.append(prompt)
+        assert kwargs.get("return_usage") is True
+        return next(responses)
+
+    monkeypatch.setattr(ai_agent, "_request_project_json", fake_request)
+    files, total_usage, provider, model = ai_agent.generate_project_files(
+        "Create a simple website.", return_usage=True
+    )
+
+    assert "Recovered" in files["index.html"]
+    assert len(prompts) == 3
+    assert 'IMPORTANT: Output exactly one valid JSON object. Its "files" value' in prompts[1]
+    assert total_usage == {"input_tokens": 6, "output_tokens": 9, "total_tokens": 15}
+    assert provider == "gemini"
+    assert model == "test-model"
+
+
+def test_generate_project_files_normalizes_list_manifest(monkeypatch):
+    import services.ai_agent as ai_agent
+
+    usage = {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
+    responses = iter([
+        ('{"files":[{"path":"index.html","purpose":"Home page"}]}', usage, "gemini", "test-model"),
+        ('{"files":{"index.html":"<html><body>List plan</body></html>"}}', usage, "gemini", "test-model"),
+    ])
+    monkeypatch.setattr(
+        ai_agent, "_request_project_json",
+        lambda prompt, *args, **kwargs: next(responses),
+    )
+
+    files = ai_agent.generate_project_files("Create a simple website.")
+    assert "List plan" in files["index.html"]
+
+
+def test_generate_project_files_returns_clear_error_after_two_invalid_manifests(monkeypatch):
+    import services.ai_agent as ai_agent
+
+    usage = {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
+    responses = iter([
+        ('{"message":"not a plan"}', usage, "gemini", "test-model"),
+        ('{"files":[]}', usage, "gemini", "test-model"),
+    ])
+    monkeypatch.setattr(
+        ai_agent, "_request_project_json",
+        lambda prompt, *args, **kwargs: next(responses),
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        ai_agent.generate_project_files("Create a simple website.")
+    assert exc.value.status_code == 502
+    assert "after two attempts" in exc.value.detail
