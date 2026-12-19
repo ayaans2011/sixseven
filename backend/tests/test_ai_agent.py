@@ -447,13 +447,37 @@ def test_generation_error_classifier_does_not_retry_output_limit():
     assert ai_agent._is_retryable_generation_error(error) is False
 
 
-def test_generate_project_files_does_not_repeat_max_token_failure(monkeypatch):
+def test_generate_project_files_retries_manifest_output_limit_once(monkeypatch):
+    import services.ai_agent as ai_agent
+
+    usage = {"input_tokens": 2, "output_tokens": 3, "total_tokens": 5}
+    calls = []
+
+    def fake_request(prompt, max_output_tokens=None, return_usage=False):
+        calls.append((prompt, max_output_tokens))
+        if len(calls) == 1:
+            raise HTTPException(
+                status_code=502,
+                detail="The AI response reached its output limit before the project was complete.",
+            )
+        if len(calls) == 2:
+            return ('{"files":{"index.html":"Home page"}}', usage, "mock", "test-model")
+        return ('{"files":{"index.html":"<html><body>Recovered</body></html>"}}', usage, "mock", "test-model")
+
+    monkeypatch.setattr(ai_agent, "_request_project_json", fake_request)
+    files = ai_agent.generate_project_files("Create a large website.", max_output_tokens=16000)
+    assert "Recovered" in files["index.html"]
+    assert [budget for _, budget in calls] == [4096, 16000, 8192]
+    assert "COMPACT MANIFEST RECOVERY" in calls[1][0]
+
+
+def test_generate_project_files_stops_after_two_manifest_output_limits(monkeypatch):
     import services.ai_agent as ai_agent
 
     calls = []
 
-    def max_tokens(_prompt, *args, **kwargs):
-        calls.append(kwargs)
+    def max_tokens(_prompt, max_output_tokens=None, return_usage=False):
+        calls.append(max_output_tokens)
         raise HTTPException(
             status_code=502,
             detail="The AI response reached its output limit before the project was complete. The configured token ceiling was reached.",
@@ -462,8 +486,8 @@ def test_generate_project_files_does_not_repeat_max_token_failure(monkeypatch):
     monkeypatch.setattr(ai_agent, "_request_project_json", max_tokens)
     with pytest.raises(HTTPException) as exc:
         ai_agent.generate_project_files("Create a large website.", max_output_tokens=16000)
-    assert "configured token ceiling" in exc.value.detail
-    assert len(calls) == 1
+    assert "after two attempts" in exc.value.detail
+    assert calls == [4096, 16000]
 
 
 def test_request_project_json_detects_openai_compatible_length_finish_reason(monkeypatch):
