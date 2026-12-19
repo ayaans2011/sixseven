@@ -304,7 +304,7 @@ def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bo
     budget = max(2048, min(int(max_output_tokens or get_max_output_tokens()), 16000))
     manifest_prompt = (
         "Plan the requested project. Return ONLY JSON shaped as {\"files\":{\"relative/path.ext\":\"one-sentence purpose\"}}. "
-        "List the smallest complete set of TEXT SOURCE files, include a recognised entry file, and keep it to at most 20 files. Never create raster/binary assets; do not list binary/raster images or fonts (.png, .jpg, .jpeg, .webp, .gif, .bmp, .ico, .woff, .woff2, .ttf, .otf). Use inline SVG, standalone .svg source files, or CSS for visuals instead. "
+        "List the smallest complete set of TEXT SOURCE files, include a recognised entry file, and keep it to at most 20 files. Never create raster/binary assets. Do not list binary/raster images or fonts (.png, .jpg, .jpeg, .webp, .gif, .bmp, .ico, .woff, .woff2, .ttf, .otf). Use inline SVG, standalone .svg source files, or CSS for visuals instead. "
         "No markdown or explanations.\n\nUSER REQUIREMENTS:\n" + str(prompt)[:MAX_PROJECT_CHARS]
     )
     def parse_object(raw: str, label: str) -> dict:
