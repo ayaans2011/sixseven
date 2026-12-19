@@ -1,4 +1,4 @@
-""""Policy tests for customer AI credits and payment safety defaults."""
+"""Policy tests for customer AI credits and payment safety defaults."""
 
 from routes.ai_credits import (
     WELCOME_MILLI,
@@ -49,4 +49,3 @@ def test_workload_pricing_is_server_bounded():
     # Large inputs cannot push the server-calculated tier above the 6x ceiling.
     assert _complexity_multiplier("x" * 10000, 1000) <= 6
     assert _complexity_multiplier("", 1) == 1
-"
