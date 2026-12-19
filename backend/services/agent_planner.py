@@ -1,5 +1,6 @@
 """AI planning layer for ZEROAXIS. Plans are advisory and never execute code."""
 import json
+import logging
 import os
 import re
 from typing import Any
@@ -96,7 +97,7 @@ def create_agent_plan(prompt: str) -> dict[str, Any]:
                 json={
                     "systemInstruction": {"parts": [{"text": system}]},
                     "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                    "generationConfig": {"temperature": 0.1, "maxOutputTokens": 2048},
+                    "generationConfig": {"temperature": 0.1, "maxOutputTokens": 8192},
                 },
                 timeout=(10, 75),
             )
@@ -118,7 +119,7 @@ def create_agent_plan(prompt: str) -> dict[str, Any]:
                     "model": model,
                     "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
                     "temperature": 0.1,
-                    "max_completion_tokens": 2048,
+                    "max_completion_tokens": 8192,
                 },
                 timeout=(10, 75),
             )
@@ -174,7 +175,46 @@ def create_agent_plan(prompt: str) -> dict[str, Any]:
             raw = payload.get("choices", [{}])[0].get("message", {}).get("content", "")
         if not raw:
             raise HTTPException(status_code=502, detail="The AI provider returned an empty project plan.")
-        return validate_agent_plan(raw)
+        try:
+            return validate_agent_plan(raw)
+        except HTTPException:
+            # A provider can return HTTP 200 with truncated or malformed JSON.
+            # Treat that as a recoverable primary-provider failure and make one
+            # bounded OpenRouter attempt when the fallback is explicitly enabled.
+            if provider != "aicredits" or os.environ.get("AI_ALLOW_OPENROUTER_FALLBACK", "").strip().lower() not in {"1", "true", "yes"}:
+                raise
+            openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+            if not openrouter_key:
+                raise
+            fallback_model = os.environ.get("OPENROUTER_MODEL", "openrouter/free").strip() or "openrouter/free"
+            logger = logging.getLogger(__name__)
+            logger.warning("AICredits returned an invalid plan; trying OpenRouter recovery model=%s", fallback_model)
+            fallback_response = requests.post(
+                "https://openrouter.ai/api/v1/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {openrouter_key}",
+                    "Content-Type": "application/json",
+                    "HTTP-Referer": os.environ.get("OPENROUTER_SITE_URL", "https://zeroaxis.in"),
+                    "X-Title": "ZEROAXIS AI",
+                },
+                json={
+                    "model": fallback_model,
+                    "messages": [
+                        {"role": "system", "content": system + " Return compact JSON. Keep each step concise and ensure the JSON is complete."},
+                        {"role": "user", "content": prompt},
+                    ],
+                    "temperature": 0.1,
+                    "max_tokens": 8192,
+                },
+                timeout=(10, 75),
+            )
+            if fallback_response.status_code >= 400:
+                raise HTTPException(status_code=502, detail="The primary provider returned an invalid plan and the backup provider could not recover it.")
+            fallback_payload = fallback_response.json()
+            fallback_raw = fallback_payload.get("choices", [{}])[0].get("message", {}).get("content", "")
+            if not fallback_raw:
+                raise HTTPException(status_code=502, detail="The backup provider returned an empty project plan.")
+            return validate_agent_plan(fallback_raw)
     except HTTPException:
         raise
     except requests.Timeout:
