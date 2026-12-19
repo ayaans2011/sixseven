@@ -222,7 +222,20 @@ async def get_aicredits_observability(user: dict = Depends(get_current_user)):
     db = get_db()
     alerts = await db.ai_credits_alerts.find({}, {"_id": 0}).sort("received_at", -1).limit(100).to_list(100)
     spans = await db.ai_credits_otel_spans.find({}, {"_id": 0, "span_key": 0, "trace_id": 0}).sort("received_at", -1).limit(200).to_list(200)
-    return {"alerts": alerts, "spans": spans}
+    all_costs = []
+    for span in spans:
+        attrs = span.get("attributes", {})
+        for key, value in attrs.items():
+            if "cost" in key.lower() and "inr" in key.lower():
+                try:
+                    all_costs.append(float(value))
+                except (TypeError, ValueError):
+                    pass
+                break
+    return {"alerts": alerts, "spans": spans,
+            "telemetry_cost_inr_recent_200": round(sum(all_costs), 6),
+            "telemetry_cost_spans_with_inr": len(all_costs),
+            "telemetry_cost_note": "Sum of AICredits OTLP span cost attributes where an INR cost field was supplied. This is a recent 200-span window, not lifetime billing."}
 
 
 @router.post("/integrations/aicredits/otel/v1/traces")
