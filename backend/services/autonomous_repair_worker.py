@@ -40,15 +40,21 @@ async def run_autonomous_repair_worker(stop_event=None):
         except Exception:
             logger.exception("Could not claim autonomous repair job")
             if stop_event is not None:
-                try: await asyncio.wait_for(stop_event.wait(), timeout=POLL_SECONDS)
-                except asyncio.TimeoutError: pass
-            else: await asyncio.sleep(POLL_SECONDS)
+                try:
+                    await asyncio.wait_for(stop_event.wait(), timeout=POLL_SECONDS)
+                except asyncio.TimeoutError:
+                    pass
+            else:
+                await asyncio.sleep(POLL_SECONDS)
             continue
         if not job:
             if stop_event is not None:
-                try: await asyncio.wait_for(stop_event.wait(), timeout=POLL_SECONDS)
-                except asyncio.TimeoutError: pass
-            else: await asyncio.sleep(POLL_SECONDS)
+                try:
+                    await asyncio.wait_for(stop_event.wait(), timeout=POLL_SECONDS)
+                except asyncio.TimeoutError:
+                    pass
+            else:
+                await asyncio.sleep(POLL_SECONDS)
             continue
         job_id = job["_id"]
         try:
