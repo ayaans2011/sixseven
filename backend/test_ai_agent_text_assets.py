@@ -29,7 +29,7 @@ def test_generation_prompts_require_text_only_visual_assets(monkeypatch):
                 "index.html": "Main page",
                 "images/hero.svg": "Text-based SVG hero illustration"
             }})
-        elif '"index.html"' in prompt:
+        elif "\nFILE: index.html\n" in prompt:
             result = json.dumps({"files": {"index.html": "<html><body><img src='images/hero.svg'></body></html>"}})
         else:
             result = json.dumps({"files": {"images/hero.svg": '<svg xmlns="http://www.w3.org/2000/svg"></svg>'}})
