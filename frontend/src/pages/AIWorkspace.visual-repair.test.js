@@ -1,4 +1,4 @@
-import { createVisualRepairRequest, getStaticPreviewBlocker } from "./AIWorkspace";
+import { createVisualIterationScreenshot, createVisualRepairRequest, getStaticPreviewBlocker } from "./AIWorkspace";
 
 describe("createVisualRepairRequest", () => {
   test("builds a bounded repair request from actionable findings", () => {
@@ -51,5 +51,17 @@ describe("getStaticPreviewBlocker", () => {
 
   test("reports a missing HTML entry page", () => {
     expect(getStaticPreviewBlocker({ "src/App.jsx": "export default App" })).toContain("No index.html");
+  });
+});
+
+describe("createVisualIterationScreenshot", () => {
+  test("converts a browser-test screenshot into a bounded desktop inspection payload", () => {
+    expect(createVisualIterationScreenshot({ screenshot_base64: "a".repeat(32 })).mime_type).toBe("image/jpeg");
+    expect(createVisualIterationScreenshot({ screenshot_base64: "a".repeat(32 })).viewport).toBe("desktop");
+  });
+
+  test("does not start visual inspection when the browser test has no screenshot", () => {
+    expect(createVisualIterationScreenshot(null)).toBeNull();
+    expect(createVisualIterationScreenshot({ screenshot_base64: "" })).toBeNull();
   });
 });
