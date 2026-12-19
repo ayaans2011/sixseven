@@ -160,10 +160,10 @@ async def process_claimed_generation_job(db, job):
         return "failed"
 
 
-async def run_agent_generation_worker():
-    """Claim jobs atomically so multiple backend instances do not process one job twice."""
+async def run_agent_generation_worker(stop_event=None):
+    """Claim jobs atomically; stop only after the active job reaches a safe boundary."""
     db = get_db()
-    while True:
+    while stop_event is None or not stop_event.is_set():
         now = _now()
         stale_before = (now - STALE_AFTER).isoformat()
         try:
@@ -181,9 +181,21 @@ async def run_agent_generation_worker():
             )
         except Exception:
             logger.exception("Could not claim an agent generation job")
-            await asyncio.sleep(POLL_SECONDS)
+            if stop_event is not None:
+                try:
+                    await asyncio.wait_for(stop_event.wait(), timeout=POLL_SECONDS)
+                except asyncio.TimeoutError:
+                    pass
+            else:
+                await asyncio.sleep(POLL_SECONDS)
             continue
         if not job:
-            await asyncio.sleep(POLL_SECONDS)
+            if stop_event is not None:
+                try:
+                    await asyncio.wait_for(stop_event.wait(), timeout=POLL_SECONDS)
+                except asyncio.TimeoutError:
+                    pass
+            else:
+                await asyncio.sleep(POLL_SECONDS)
             continue
         await process_claimed_generation_job(db, job)

@@ -31,7 +31,27 @@ async def process_claimed_plan_job(db, job):
                 "updated_at": _now().isoformat(),
             }},
         )
-        plan = await asyncio.to_thread(create_agent_plan, job["prompt"])
+        heartbeat_stopped = asyncio.Event()
+
+        async def heartbeat():
+            while not heartbeat_stopped.is_set():
+                try:
+                    await asyncio.wait_for(heartbeat_stopped.wait(), timeout=60)
+                except asyncio.TimeoutError:
+                    result = await db.ai_plan_jobs.update_one(
+                        {"_id": job_id, "status": "running"},
+                        {"$set": {"updated_at": _now().isoformat(), "worker_heartbeat_at": _now().isoformat()}},
+                    )
+                    if not result.matched_count:
+                        logger.warning("Planning job lease was lost: job_id=%s", str(job_id))
+                        return
+
+        heartbeat_task = asyncio.create_task(heartbeat())
+        try:
+            plan = await asyncio.to_thread(create_agent_plan, job["prompt"])
+        finally:
+            heartbeat_stopped.set()
+            await heartbeat_task
         await db.ai_plan_jobs.update_one(
             {"_id": job_id, "status": "running"},
             {"$set": {
@@ -84,10 +104,10 @@ async def process_claimed_plan_job(db, job):
         return "failed"
 
 
-async def run_agent_plan_worker():
-    """Claim planning jobs atomically; stale jobs fail safely instead of being double-billed."""
+async def run_agent_plan_worker(stop_event=None):
+    """Claim planning jobs atomically and finish active work before graceful shutdown."""
     db = get_db()
-    while True:
+    while stop_event is None or not stop_event.is_set():
         now = _now()
         stale_before = (now - STALE_AFTER).isoformat()
         try:
@@ -122,9 +142,21 @@ async def run_agent_plan_worker():
             )
         except Exception:
             logger.exception("Could not claim an AI planning job")
-            await asyncio.sleep(POLL_SECONDS)
+            if stop_event is not None:
+                try:
+                    await asyncio.wait_for(stop_event.wait(), timeout=POLL_SECONDS)
+                except asyncio.TimeoutError:
+                    pass
+            else:
+                await asyncio.sleep(POLL_SECONDS)
             continue
         if not job:
-            await asyncio.sleep(POLL_SECONDS)
+            if stop_event is not None:
+                try:
+                    await asyncio.wait_for(stop_event.wait(), timeout=POLL_SECONDS)
+                except asyncio.TimeoutError:
+                    pass
+            else:
+                await asyncio.sleep(POLL_SECONDS)
             continue
         await process_claimed_plan_job(db, job)

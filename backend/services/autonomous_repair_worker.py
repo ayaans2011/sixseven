@@ -16,7 +16,7 @@ def _now():
     return datetime.now(timezone.utc)
 
 
-async def run_autonomous_repair_worker():
+async def run_autonomous_repair_worker(stop_event=None):
     db = get_db()
     # Do not silently replay a possibly partially executed AI repair after a process crash.
     stale = (_now() - MAX_JOB_AGE).isoformat()
@@ -26,7 +26,7 @@ async def run_autonomous_repair_worker():
                   "message": "Worker stopped before this job finished. Original project files were preserved.",
                   "finished_at": _now().isoformat(), "updated_at": _now().isoformat()}},
     )
-    while True:
+    while stop_event is None or not stop_event.is_set():
         now = _now().isoformat()
         try:
             job = await db.ai_autonomous_repair_jobs.find_one_and_update(
@@ -39,10 +39,22 @@ async def run_autonomous_repair_worker():
             )
         except Exception:
             logger.exception("Could not claim autonomous repair job")
-            await asyncio.sleep(POLL_SECONDS)
+            if stop_event is not None:
+                try:
+                    await asyncio.wait_for(stop_event.wait(), timeout=POLL_SECONDS)
+                except asyncio.TimeoutError:
+                    pass
+            else:
+                await asyncio.sleep(POLL_SECONDS)
             continue
         if not job:
-            await asyncio.sleep(POLL_SECONDS)
+            if stop_event is not None:
+                try:
+                    await asyncio.wait_for(stop_event.wait(), timeout=POLL_SECONDS)
+                except asyncio.TimeoutError:
+                    pass
+            else:
+                await asyncio.sleep(POLL_SECONDS)
             continue
         job_id = job["_id"]
         try:
