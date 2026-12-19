@@ -153,3 +153,22 @@ def test_autonomous_repair_refunds_reserved_credits_when_cancelled_after_ai():
     cancellation = source.index('Repair cancelled after the AI response.')
     refund = source.rfind('_refund_ai_credits(user, repair_cost, operation_id, "Autonomous AI repair cancelled")', 0, cancellation)
     assert refund >= 0
+
+
+def test_failed_generation_job_exposes_safe_error_code_to_owner(monkeypatch):
+    job_id = ObjectId()
+    job = {
+        "_id": job_id,
+        "user_id": "user-1",
+        "status": "failed",
+        "stage": "failed",
+        "message": "The AI response reached its output limit.",
+        "error_code": "output_limit_reached",
+    }
+    db = FakeDatabase(job=job)
+    monkeypatch.setattr(ai_builder, "get_db", lambda: db)
+
+    result = asyncio.run(ai_builder.get_agent_generation_job(str(job_id), {"id": "user-1"}))
+
+    assert result["status"] == "failed"
+    assert result["error_code"] == "output_limit_reached"
