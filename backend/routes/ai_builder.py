@@ -1133,6 +1133,18 @@ async def _execute_autonomous_repair(project_id: str, user: dict, job_id: Option
                 "browser": browser,
             }, ensure_ascii=False)[:12000]
             if browser.get("status") == "passed" and not browser.get("page_errors"):
+                # Atomically close the cancellation window before committing candidate files.
+                if job_id:
+                    commit_gate = await db.ai_autonomous_repair_jobs.update_one(
+                        {"_id": job_id, "user_id": user["id"], "status": "running",
+                         "cancel_requested": {"$ne": True}},
+                        {"$set": {"stage": "saving", "message": "Validation passed; saving verified files.",
+                                  "updated_at": datetime.now(timezone.utc).isoformat()}},
+                    )
+                    if not commit_gate.modified_count:
+                        return {"project_id": project_id, "status": "cancelled", "files_saved": False,
+                                "message": "Repair cancelled before saving. Original files were preserved.",
+                                "repair_attempts": validation_number, "validation_history": validation_history}
                 await db.ai_projects.update_one(
                     {"_id": oid, "user_id": user["id"]},
                     {"$set": {
@@ -1199,7 +1211,8 @@ async def _execute_autonomous_repair(project_id: str, user: dict, job_id: Option
                 json.dumps({"files": repaired_files}, ensure_ascii=False)
             )
             if await cancellation_requested():
-                return {"project_id": project_id, "status": "cancelled", "files_saved": False, "message": "Repair cancelled after the AI response. Original files were preserved.", "repair_attempts": validation_number + 1, "validation_history": validation_history}
+                await _refund_ai_credits(user, repair_cost, operation_id, "Autonomous AI repair cancelled")
+                return {"project_id": project_id, "status": "cancelled", "files_saved": False, "message": "Repair cancelled after the AI response. Original files were preserved and reserved credits were refunded.", "repair_attempts": validation_number + 1, "validation_history": validation_history}
             await db.ai_autonomous_repair_runs.update_one(
                 {"_id": run_id},
                 {"$set": {"repair_attempts": validation_number + 1,
@@ -1300,7 +1313,7 @@ async def cancel_autonomous_repair_job(job_id: str, user: dict = Depends(get_cur
     if result.modified_count:
         return {"job_id": job_id, "status": "cancelled"}
     result = await db.ai_autonomous_repair_jobs.update_one(
-        {"_id": job_id, "user_id": user["id"], "status": "running"},
+        {"_id": job_id, "user_id": user["id"], "status": "running", "stage": {"$ne": "saving"}},
         {"$set": {"cancel_requested": True, "message": "Cancellation requested. The worker will stop at its next safe checkpoint.", "updated_at": now}},
     )
     if result.modified_count:
