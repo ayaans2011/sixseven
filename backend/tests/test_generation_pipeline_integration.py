@@ -49,6 +49,9 @@ class PipelineSandbox:
         self.commands.append(command)
         return SimpleNamespace(exit_code=0, stderr="", output="")
 
+    def update_lifecycle_policy(self, **_kwargs):
+        return None
+
 
 class PipelineDaytona:
     def __init__(self, sandbox):
