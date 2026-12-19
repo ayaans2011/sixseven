@@ -192,11 +192,25 @@ async def record_ai_usage(user_id: str, operation_id: str, operation: str, provi
             upsert=True,
         )
         return
-    # This is an operator-configured blended estimate, not a provider invoice.
-    rate = Decimal(os.environ.get("AI_PROVIDER_COST_PER_MILLION_INR", "80.05"))
-    gst_rate = Decimal(os.environ.get("AI_PROVIDER_GST_RATE", "18"))
-    cost_ex = (Decimal(total_tokens) * rate / Decimal(1_000_000)).quantize(Decimal("0.000001"))
-    gst = (cost_ex * gst_rate / Decimal(100)).quantize(Decimal("0.000001"))
+    # Prefer AICredits' official live model catalogue: input and output INR rates differ.
+    catalog_row = await db.ai_credit_model_catalog.find_one({"key": "latest"}, {"_id": 0})
+    catalog_models = catalog_row.get("models", []) if catalog_row else []
+    model_row = next((item for item in catalog_models if item.get("id") == model), None)
+    cost_ex = Decimal("0")
+    gst = Decimal("0")
+    cost_status = "official_catalog_rate_estimate"
+    if model_row and model_row.get("input_cost_per_token_inr") is not None and model_row.get("output_cost_per_token_inr") is not None:
+        input_rate = Decimal(str(model_row["input_cost_per_token_inr"]))
+        output_rate = Decimal(str(model_row["output_cost_per_token_inr"]))
+        cost_ex = (Decimal(input_tokens) * input_rate + Decimal(output_tokens) * output_rate).quantize(Decimal("0.000001"))
+        # AICredits catalog rates are already expressed as the INR request charge; do not add GST again.
+    else:
+        # Backward-compatible fallback is clearly marked as a blended estimate.
+        rate = Decimal(os.environ.get("AI_PROVIDER_COST_PER_MILLION_INR", "80.05"))
+        gst_rate = Decimal(os.environ.get("AI_PROVIDER_GST_RATE", "18"))
+        cost_ex = (Decimal(total_tokens) * rate / Decimal(1_000_000)).quantize(Decimal("0.000001"))
+        gst = (cost_ex * gst_rate / Decimal(100)).quantize(Decimal("0.000001"))
+        cost_status = "estimated_from_configured_blended_rate_catalog_unavailable"
     await db.ai_provider_usage.update_one(
         {"operation_id": operation_id},
         {"$setOnInsert": {
@@ -205,7 +219,7 @@ async def record_ai_usage(user_id: str, operation_id: str, operation: str, provi
             "input_tokens": input_tokens, "output_tokens": output_tokens,
             "total_tokens": total_tokens, "cost_ex_gst_inr": float(cost_ex),
             "gst_inr": float(gst), "cost_inc_gst_inr": float(cost_ex + gst),
-            "cost_status": "estimated_from_configured_blended_rate", "created_at": _now(),
+            "cost_status": cost_status, "created_at": _now(),
         }},
         upsert=True,
     )
