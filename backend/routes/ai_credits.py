@@ -194,6 +194,28 @@ async def record_ai_usage(user_id: str, operation_id: str, operation: str, provi
         return
     # Prefer AICredits' official live model catalogue: input and output INR rates differ.
     catalog_row = await db.ai_credit_model_catalog.find_one({"key": "latest"}, {"_id": 0})
+    if not catalog_row:
+        try:
+            async with httpx.AsyncClient(timeout=10) as client:
+                catalog_response = await client.get("https://api.aicredits.in/api/models")
+                catalog_response.raise_for_status()
+                catalog_payload = catalog_response.json()
+            catalog_models_fresh = []
+            for item in catalog_payload.get("data", []) if isinstance(catalog_payload, dict) else []:
+                if not isinstance(item, dict):
+                    continue
+                catalog_models_fresh.append({
+                    "id": item.get("id"),
+                    "input_cost_per_token_inr": item.get("input_cost_per_token_inr"),
+                    "output_cost_per_token_inr": item.get("output_cost_per_token_inr"),
+                })
+            if catalog_models_fresh:
+                catalog_row = {"models": catalog_models_fresh}
+                await db.ai_credit_model_catalog.update_one(
+                    {"key": "latest"}, {"$set": {"key": "latest", **catalog_row, "fetched_at": _now()}}, upsert=True
+                )
+        except Exception:
+            logger.warning("AICredits model catalogue refresh failed; using configured fallback rate")
     catalog_models = catalog_row.get("models", []) if catalog_row else []
     model_row = next((item for item in catalog_models if item.get("id") == model), None)
     cost_ex = Decimal("0")
