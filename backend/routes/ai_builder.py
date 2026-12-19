@@ -472,7 +472,7 @@ async def generate_agent_project(data: AgentGenerateIn, user: dict = Depends(get
         "updated_at": created_at,
         "expires_at": now + timedelta(hours=48),
         "credit_operation_id": operation_id,
-        "credit_cost_milli": MULTIFILE_GENERATION_COST if not _is_admin_user(user) else 0,
+        "credit_cost_milli": (MULTIFILE_GENERATION_COST * _complexity_multiplier(prompt, 1)) if not _is_admin_user(user) else 0,
         "max_output_tokens": 8192 if _is_admin_user(user) else 4096,
     }
     try:
