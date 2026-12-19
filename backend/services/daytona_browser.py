@@ -14,6 +14,7 @@ BROWSER_SCRIPT_PATH = "/tmp/zeroaxis_playwright_smoke.py"
 BROWSER_REPORT_PATH = "/tmp/zeroaxis_playwright_report.json"
 BROWSER_SCRIPT = r"""
 import asyncio, base64, json
+from urllib.parse import urlsplit
 from playwright.async_api import async_playwright
 
 async def main():
@@ -21,10 +22,14 @@ async def main():
         "status": "failed", "url": "http://127.0.0.1:4173/",
         "title": "", "page_errors": [], "console_errors": [],
         "failed_requests": [], "external_requests_blocked": 0,
-        "links_checked": 0, "buttons_found": 0, "forms_found": 0,
+        "links_checked": 0, "links_navigated": 0,
+        "buttons_found": 0, "buttons_clicked": 0,
+        "forms_found": 0, "forms_inspected": 0,
+        "viewport_results": [], "interaction_results": [],
         "screenshot_base64": None, "limitations": [
-            "Smoke test only: controls are inspected, not submitted or clicked.",
-            "Requests outside the local preview are blocked by the browser.",
+            "Interactions are conservative: only clearly safe local navigation and non-destructive buttons are activated.",
+            "Forms are inspected but never submitted; payment, account, delete, and other sensitive actions are never activated.",
+            "Only the isolated local preview is reachable; external requests are blocked.",
             "This is not a full accessibility, security, or cross-browser audit."
         ]
     }
@@ -38,7 +43,6 @@ async def main():
                 await route.continue_()
                 return
             try:
-                from urllib.parse import urlsplit
                 parsed = urlsplit(url)
                 allowed = parsed.scheme in ("http", "https") and parsed.hostname in ("127.0.0.1", "localhost") and parsed.port in (4173, 4174, 8000)
             except Exception:
@@ -55,16 +59,72 @@ async def main():
         try:
             response = await page.goto(report["url"], wait_until="domcontentloaded", timeout=25000)
             report["http_status"] = response.status if response else None
-            await page.wait_for_timeout(1200)
+            await page.wait_for_load_state("networkidle", timeout=5000)
+        except Exception as exc:
+            report["fatal_error"] = str(exc)[:700]
+        if "fatal_error" not in report:
             report["title"] = (await page.title())[:200]
             report["body_text_length"] = len((await page.locator("body").inner_text())[:10000])
             report["links_checked"] = await page.locator("a[href]").count()
             report["buttons_found"] = await page.locator("button, [role=button]").count()
             report["forms_found"] = await page.locator("form").count()
+            report["forms_inspected"] = await page.locator("form").count()
             report["screenshot_base64"] = base64.b64encode(await page.screenshot(type="jpeg", quality=55, full_page=False)).decode("ascii")
-            report["status"] = "passed" if response and response.status < 400 and not report["page_errors"] else "failed"
-        except Exception as exc:
-            report["fatal_error"] = str(exc)[:700]
+
+            # Exercise internal navigation only. Never follow external links, downloads, or
+            # links with destructive/account/financial intent.
+            links = page.locator("a[href]")
+            for index in range(min(await links.count(), 12)):
+                link = links.nth(index)
+                try:
+                    href = await link.get_attribute("href")
+                    label = ((await link.inner_text()) or "")[:80].strip()
+                    if not href or href.startswith(("#", "mailto:", "tel:", "javascript:")):
+                        continue
+                    parsed = urlsplit(href)
+                    if parsed.scheme or parsed.netloc or any(word in (href + " " + label).lower() for word in ("logout", "delete", "remove", "checkout", "payment", "purchase")):
+                        continue
+                    before = page.url
+                    await link.click(timeout=1500)
+                    await page.wait_for_timeout(250)
+                    if page.url.startswith("http://127.0.0.1:4173/"):
+                        report["links_navigated"] += 1
+                        report["interaction_results"].append({"type": "link", "label": label, "result": "navigated", "from": before[:200], "to": page.url[:200]})
+                        await page.goto(report["url"], wait_until="domcontentloaded", timeout=10000)
+                    else:
+                        report["interaction_results"].append({"type": "link", "label": label, "result": "blocked_external_navigation"})
+                        await page.goto(report["url"], wait_until="domcontentloaded", timeout=10000)
+                except Exception as exc:
+                    report["interaction_results"].append({"type": "link", "index": index, "result": "failed", "error": str(exc)[:200]})
+
+            # Activate only buttons with an explicit low-risk label. This avoids submitting
+            # forms or triggering destructive, financial, authentication, or upload actions.
+            buttons = page.locator("button, [role=button]")
+            safe_words = ("open", "show", "hide", "toggle", "next", "previous", "menu", "tab", "expand", "collapse", "learn more")
+            blocked_words = ("delete", "remove", "pay", "buy", "purchase", "checkout", "submit", "save", "send", "login", "log in", "sign", "logout", "upload", "cancel", "confirm", "reset")
+            for index in range(min(await buttons.count(), 20)):
+                button = buttons.nth(index)
+                try:
+                    label = ((await button.inner_text()) or await button.get_attribute("aria-label") or "")[:100].strip()
+                    lowered = label.lower()
+                    if not lowered or any(word in lowered for word in blocked_words) or not any(word in lowered for word in safe_words):
+                        continue
+                    if not await button.is_visible() or not await button.is_enabled():
+                        continue
+                    await button.click(timeout=1500)
+                    await page.wait_for_timeout(150)
+                    report["buttons_clicked"] += 1
+                    report["interaction_results"].append({"type": "button", "label": label, "result": "clicked"})
+                except Exception as exc:
+                    report["interaction_results"].append({"type": "button", "index": index, "result": "failed", "error": str(exc)[:200]})
+
+            # Capture a separate narrow-viewport check and restore desktop dimensions.
+            for viewport in ({"width": 390, "height": 844}, {"width": 1280, "height": 800}):
+                await page.set_viewport_size(viewport)
+                await page.wait_for_timeout(200)
+                dimensions = await page.evaluate("() => ({ viewport: window.innerWidth, document: document.documentElement.scrollWidth, horizontal_overflow: document.documentElement.scrollWidth > window.innerWidth + 2, body_height: document.body.scrollHeight })")
+                report["viewport_results"].append(dimensions)
+            report["status"] = "passed" if response and response.status < 400 and not report["page_errors"] and not any(item.get("horizontal_overflow") for item in report["viewport_results"]) else "failed"
         await context.close()
         await browser.close()
     with open("/tmp/zeroaxis_playwright_report.json", "w", encoding="utf-8") as handle:

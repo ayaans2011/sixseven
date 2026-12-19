@@ -71,3 +71,16 @@ def test_browser_test_requires_preview_port(monkeypatch):
     install_sdk(monkeypatch, sandbox)
     with pytest.raises(daytona_browser.DaytonaPreviewError, match="preview server is not running"):
         daytona_browser.run_daytona_browser_tests("sandbox-1")
+
+
+def test_browser_script_checks_responsive_layout_and_safe_interactions():
+    compile(daytona_browser.BROWSER_SCRIPT, "<zeroaxis-browser-test>", "exec")
+    script = daytona_browser.BROWSER_SCRIPT
+    assert '"viewport_results"' in script
+    assert '"horizontal_overflow"' in script
+    assert 'page.set_viewport_size' in script
+    assert '"links_navigated"' in script
+    assert '"buttons_clicked"' in script
+    assert 'blocked_words' in script
+    assert '"forms_inspected"' in script
+    assert 'page.locator("form").count()' in script
