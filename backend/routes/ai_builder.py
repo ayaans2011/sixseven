@@ -862,21 +862,58 @@ class AgentPlanIn(BaseModel):
     prompt: str = Field(min_length=30, max_length=8000)
 
 
-@router.post("/agent/plan")
+@router.post("/agent/plan", status_code=202)
 async def plan_agent_project(data: AgentPlanIn, user: dict = Depends(get_current_user)):
-    """Return a structured implementation plan; planning never executes generated code."""
+    """Queue structured planning and return immediately; the worker calls the AI provider."""
     prompt = data.prompt.strip()
     if len(prompt) < 30:
         raise HTTPException(status_code=422, detail="Describe the application in at least 30 non-space characters.")
+    db = get_db()
+    now = datetime.now(timezone.utc)
     operation_id = await _reserve_ai_credits(user, AI_PLAN_COST, "AI project planning")
+    job = {
+        "user_id": user["id"],
+        "prompt": prompt,
+        "status": "queued",
+        "stage": "queued",
+        "message": "Your project plan is queued and will start shortly.",
+        "created_at": now.isoformat(),
+        "updated_at": now.isoformat(),
+        "expires_at": now + timedelta(hours=24),
+        "credit_operation_id": operation_id,
+        "credit_cost_milli": AI_PLAN_COST if not _is_admin_user(user) else 0,
+    }
     try:
-        plan = await asyncio.to_thread(create_agent_plan, prompt)
-        await audit_log("ai_agent_project_planned", user["id"], user.get("email"), "ai_project", "planning_only")
-        balance = None if _is_admin_user(user) else round((await get_balance_milli(user["id"])) / 1000, 3)
-        return {"plan": plan, "execution_status": "not_started", "credit_balance": balance}
+        result = await db.ai_plan_jobs.insert_one(job)
     except Exception:
-        await _refund_ai_credits(user, AI_PLAN_COST, operation_id, "AI planning failed")
+        await _refund_ai_credits(user, AI_PLAN_COST, operation_id, "AI planning job could not be queued")
         raise
+    balance = None if _is_admin_user(user) else round((await get_balance_milli(user["id"])) / 1000, 3)
+    return {"job_id": str(result.inserted_id), "status": "queued", "message": job["message"], "credit_balance": balance}
+
+
+@router.get("/agent/plan/{job_id}")
+async def get_agent_plan_job(job_id: str, user: dict = Depends(get_current_user)):
+    """Return only the authenticated owner's planning job and completed plan."""
+    try:
+        oid = ObjectId(job_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail="Planning job not found.")
+    db = get_db()
+    job = await db.ai_plan_jobs.find_one({"_id": oid, "user_id": user["id"]})
+    if not job:
+        raise HTTPException(status_code=404, detail="Planning job not found.")
+    response = {
+        "job_id": job_id,
+        "status": job.get("status", "queued"),
+        "stage": job.get("stage", "queued"),
+        "message": job.get("message", ""),
+    }
+    if job.get("status") == "completed" and isinstance(job.get("plan"), dict):
+        response["plan"] = job["plan"]
+    if job.get("status") == "failed":
+        response["error_code"] = job.get("error_code", "planning_failed")
+    return response
 
 
 @router.post("/projects/{project_id}/sandbox-check")
