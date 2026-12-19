@@ -394,6 +394,14 @@ async def admin_ai_overview(user: dict = Depends(get_current_user)):
              "total_tokens": 1, "cost_ex_gst_inr": 1, "gst_inr": 1,
              "cost_inc_gst_inr": 1, "cost_status": 1, "created_at": 1}
     ).sort("created_at", -1).limit(1000).to_list(1000)
+    preview_rows = await db.ai_daytona_preview_runs.find(
+        {}, {"_id": 0, "user_id": 1, "project_id": 1, "sandbox_id": 1,
+             "created_at": 1, "lifetime_seconds": 1, "estimated_cost_inr": 1,
+             "cost_status": 1, "preview_credit_charge_milli": 1}
+    ).sort("created_at", -1).limit(1000).to_list(1000)
+    wallets = await db.ai_credit_wallets.find(
+        {}, {"_id": 0, "balance_milli": 1}
+    ).to_list(10000)
 
     credited = [item for item in topups if item.get("status") == "credited"]
     revenue_inr = round(sum(float(item.get("amount", 0) or 0) for item in credited), 2)
@@ -405,7 +413,17 @@ async def admin_ai_overview(user: dict = Depends(get_current_user)):
     usage_missing = sum(1 for item in usage_rows if not item.get("total_tokens"))
     total_tokens = sum(int(item.get("total_tokens", 0) or 0) for item in metered)
     provider_cost = round(sum(float(item.get("cost_inc_gst_inr", 0) or 0) for item in metered), 4)
-    gross_margin_estimate = round(revenue_inr - provider_cost, 2) if metered else None
+    metered_previews = [item for item in preview_rows if item.get("estimated_cost_inr") is not None]
+    preview_cost = round(sum(float(item.get("estimated_cost_inr", 0) or 0) for item in metered_previews), 4)
+    preview_cost_missing = sum(1 for item in preview_rows if item.get("estimated_cost_inr") is None)
+    try:
+        fixed_monthly_cost = max(0.0, float(os.environ.get("ZEROAXIS_FIXED_MONTHLY_COST_INR", "0") or 0))
+    except (TypeError, ValueError):
+        fixed_monthly_cost = 0.0
+    known_costs = round(provider_cost + preview_cost, 4)
+    gross_margin_estimate = round(revenue_inr - known_costs, 2) if metered and usage_missing == 0 and preview_cost_missing == 0 else None
+    outstanding_credits = sum(max(0, int(item.get("balance_milli", 0) or 0)) for item in wallets)
+    outstanding_credit_face_value = round((outstanding_credits / 1000) / TOKEN_EQUIVALENTS_PER_RUPEE, 2)
     project_rows = []
     for project in projects:
         files = project.get("files") if isinstance(project.get("files"), dict) else {}
@@ -430,8 +448,14 @@ async def admin_ai_overview(user: dict = Depends(get_current_user)):
             "credits_charged": round(charged_milli / 1000, 3),
             "credits_refunded": round(refunded_milli / 1000, 3),
             "provider_cost_estimate_inr": provider_cost if metered else None,
+            "preview_cost_estimate_inr": preview_cost if metered_previews else None,
+            "preview_cost_missing_rate_count": preview_cost_missing,
+            "known_variable_costs_inr": known_costs if metered or metered_previews else None,
+            "configured_fixed_monthly_overhead_inr": fixed_monthly_cost,
+            "outstanding_customer_credits": round(outstanding_credits / 1000, 3),
+            "outstanding_credit_face_value_estimate_inr": outstanding_credit_face_value,
             "gross_margin_estimate_inr": gross_margin_estimate,
-            "profit_status": "partial_estimate_not_accounting_profit" if metered else "unavailable_until_usage_is_recorded",
+            "profit_status": "partial_estimate_excludes_unconfigured_or_unmetered_costs" if gross_margin_estimate is not None else "unavailable_until_all_recorded_usage_has_cost_data",
         },
         "usage": {
             "recorded_operations": len(usage_rows),
@@ -442,8 +466,13 @@ async def admin_ai_overview(user: dict = Depends(get_current_user)):
             "total_tokens": total_tokens,
             "provider_cost_estimate_inr": provider_cost if metered else None,
             "cost_method": "Configured blended per-million-token rate plus configured GST; not provider invoice reconciliation.",
+            "preview_operations": len(preview_rows),
+            "preview_cost_estimated_operations": len(metered_previews),
+            "preview_cost_missing_rate_operations": preview_cost_missing,
+            "preview_cost_method": "Configured AI_PREVIEW_COST_PER_HOUR_INR multiplied by the sandbox lifetime reserved at creation; not a Daytona invoice.",
         },
         "provider_usage": usage_rows,
+        "preview_usage": preview_rows,
         "payments": [{
             "customer_id": item.get("user_id"),
             "order_id": item.get("provider_order_id"),

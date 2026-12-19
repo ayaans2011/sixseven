@@ -1013,9 +1013,6 @@ async def get_agent_sandbox_status(user: dict = Depends(get_current_user)):
 
 
 
-MAX_DAYTONA_PREVIEWS_PER_DAY = 2
-
-
 @router.post("/projects/{project_id}/preview")
 async def create_agent_project_preview(project_id: str, user: dict = Depends(get_current_user)):
     """Build and publish a short-lived web preview in an isolated Daytona sandbox."""
@@ -1034,16 +1031,6 @@ async def create_agent_project_preview(project_id: str, user: dict = Depends(get
     )
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
-
-    now = datetime.now(timezone.utc)
-    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
-    used_today = await db.ai_daytona_preview_runs.count_documents({
-        "user_id": user["id"],
-        "created_at": {"$gte": day_start},
-        "status": "created",
-    })
-    if used_today >= MAX_DAYTONA_PREVIEWS_PER_DAY:
-        raise HTTPException(status_code=429, detail="Daily live-preview limit reached. Try again tomorrow.")
 
     try:
         files = validate_project_files(json.dumps({"files": project.get("files", {})}, ensure_ascii=False))
@@ -1084,12 +1071,22 @@ async def create_agent_project_preview(project_id: str, user: dict = Depends(get
             "preview_created_at": created_at,
         }},
     )
+    try:
+        preview_rate = max(0.0, float(os.environ.get("AI_PREVIEW_COST_PER_HOUR_INR", "0") or 0))
+    except (TypeError, ValueError):
+        preview_rate = 0.0
+    lifetime_seconds = int(result.get("sandbox_lifetime_seconds") or 0)
+    preview_cost = round((lifetime_seconds / 3600) * preview_rate, 6) if preview_rate > 0 else None
     await db.ai_daytona_preview_runs.insert_one({
         "user_id": user["id"],
         "project_id": str(oid),
         "sandbox_id": result["sandbox_id"],
         "status": "created",
         "created_at": created_at,
+        "lifetime_seconds": lifetime_seconds,
+        "preview_credit_charge_milli": 3_000,
+        "estimated_cost_inr": preview_cost,
+        "cost_status": "configured_rate_estimate" if preview_cost is not None else "rate_not_configured",
     })
     await audit_log("ai_agent_preview_created", user["id"], user.get("email"), "ai_project", str(oid))
     return {

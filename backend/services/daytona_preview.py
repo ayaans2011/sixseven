@@ -16,7 +16,16 @@ PREVIEW_PORT = 4173
 FRONTEND_UPSTREAM_PORT = 4174
 BACKEND_PORT = 8000
 GATEWAY_SCRIPT_PATH = "/tmp/zeroaxis_preview_gateway.py"
-PREVIEW_LIFETIME_SECONDS = 1800
+def _preview_lifetime_seconds() -> int:
+    """Configurable preview session duration, bounded to protect infrastructure."""
+    try:
+        configured = int(os.environ.get("ZEROAXIS_PREVIEW_LIFETIME_SECONDS", "7200"))
+    except (TypeError, ValueError):
+        configured = 7200
+    return max(900, min(configured, 86400))
+
+
+PREVIEW_LIFETIME_SECONDS = _preview_lifetime_seconds()
 MAX_PREVIEW_FILES = 51
 MAX_PREVIEW_BYTES = 2_000_000
 
@@ -228,6 +237,7 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
     if not os.environ.get("DAYTONA_API_KEY", "").strip():
         raise DaytonaNotConfigured("Daytona is not configured on the backend.")
     _validate_files(files)
+    lifetime_seconds = _preview_lifetime_seconds()
 
     try:
         from daytona import Daytona
@@ -344,7 +354,7 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
                 sandbox.process.start(
                     f"python3 -m uvicorn {backend_module} --host 0.0.0.0 --port {BACKEND_PORT}",
                     cwd=PREVIEW_ROOT,
-                    execution_timeout=PREVIEW_LIFETIME_SECONDS,
+                    execution_timeout=lifetime_seconds,
                     keep_logs="until_cleanup",
                     name="zeroaxis-backend",
                 )
@@ -352,7 +362,7 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
             sandbox.process.start(
                 server_command,
                 cwd=frontend_cwd,
-                execution_timeout=PREVIEW_LIFETIME_SECONDS,
+                execution_timeout=lifetime_seconds,
                 keep_logs="until_cleanup",
                 name="zeroaxis-frontend",
             )
@@ -363,7 +373,7 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
                 sandbox.process.start(
                     f"python3 {GATEWAY_SCRIPT_PATH}",
                     cwd=PREVIEW_ROOT,
-                    execution_timeout=PREVIEW_LIFETIME_SECONDS,
+                    execution_timeout=lifetime_seconds,
                     keep_logs="until_cleanup",
                     name="zeroaxis-gateway",
                 )
@@ -381,12 +391,12 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
 
             # Automatically delete the sandbox after a short fixed lifetime.
             sandbox.update_lifecycle_policy(
-                timeout_seconds=PREVIEW_LIFETIME_SECONDS,
+                timeout_seconds=lifetime_seconds,
                 on_timeout="delete",
             )
             link = sandbox.ports.signed_preview_link(
                 PREVIEW_PORT,
-                expires_in_seconds=3600,
+                expires_in_seconds=lifetime_seconds,
             )
             backend_url = None
             if backend_enabled:
@@ -404,8 +414,8 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
                 "backend_url": backend_url,
                 "backend_status": "running" if backend_enabled else "not_detected",
                 "api_proxy_status": "enabled" if backend_enabled else "not_needed",
-                "expires_in_seconds": 3600,
-                "sandbox_lifetime_seconds": PREVIEW_LIFETIME_SECONDS,
+                "expires_in_seconds": lifetime_seconds,
+                "sandbox_lifetime_seconds": lifetime_seconds,
                 "build_status": build_status,
             }
     except DaytonaPreviewError:
