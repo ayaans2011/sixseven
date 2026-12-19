@@ -1045,8 +1045,7 @@ async def get_agent_project_diagnostics(project_id: str, user: dict = Depends(ge
 MAX_AUTONOMOUS_REPAIR_ATTEMPTS = 3
 
 
-@router.post("/projects/{project_id}/autonomous-repair")
-async def autonomously_repair_agent_project(project_id: str, user: dict = Depends(get_current_user)):
+async def _execute_autonomous_repair(project_id: str, user: dict):
     """Build, browser-test, and apply up to three AI repair attempts in an isolated preview."""
     try:
         oid = ObjectId(project_id)
@@ -1195,6 +1194,60 @@ async def autonomously_repair_agent_project(project_id: str, user: dict = Depend
         "validation_history": validation_history, "files_saved": False,
         "message": "The original project files were preserved because the repaired version did not pass validation.",
     }
+
+
+@router.post("/projects/{project_id}/autonomous-repair")
+async def autonomously_repair_agent_project(project_id: str, user: dict = Depends(get_current_user)):
+    """Queue a durable autonomous repair job and return immediately."""
+    try:
+        oid = ObjectId(project_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail="Project not found")
+    db = get_db()
+    project = await db.ai_projects.find_one({"_id": oid, "user_id": user["id"], "project_type": "multi_file"}, {"_id": 1})
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if not os.environ.get("DAYTONA_API_KEY", "").strip():
+        raise HTTPException(status_code=503, detail="Live preview is not configured on this server.")
+    now = datetime.now(timezone.utc)
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+    runs_today = await db.ai_autonomous_repair_jobs.count_documents({
+        "user_id": user["id"], "created_at": {"$gte": day_start},
+        "status": {"$in": ["queued", "running", "completed", "failed", "needs_manual_review"]},
+    })
+    if runs_today >= 1:
+        raise HTTPException(status_code=429, detail="The daily autonomous repair limit has been reached.")
+    job_id = str(uuid.uuid4())
+    await db.ai_autonomous_repair_jobs.insert_one({
+        "_id": job_id, "user_id": user["id"], "project_id": str(oid), "status": "queued",
+        "stage": "queued", "message": "Waiting for an available repair worker.",
+        "repair_attempts": 0, "created_at": now.isoformat(), "updated_at": now.isoformat(),
+        "user_snapshot": {"id": user["id"], "email": user.get("email"), "role": user.get("role")},
+    })
+    return {"job_id": job_id, "project_id": str(oid), "status": "queued", "message": "Autonomous repair queued."}
+
+
+@router.get("/autonomous-repair-jobs/{job_id}")
+async def get_autonomous_repair_job(job_id: str, user: dict = Depends(get_current_user)):
+    job = await get_db().ai_autonomous_repair_jobs.find_one({"_id": job_id, "user_id": user["id"]})
+    if not job:
+        raise HTTPException(status_code=404, detail="Repair job not found")
+    return {key: job.get(key) for key in ("job_id", "project_id", "status", "stage", "message", "repair_attempts", "validation_history", "result", "created_at", "updated_at", "finished_at")} | {"job_id": job_id}
+
+
+@router.post("/autonomous-repair-jobs/{job_id}/cancel")
+async def cancel_autonomous_repair_job(job_id: str, user: dict = Depends(get_current_user)):
+    now = datetime.now(timezone.utc).isoformat()
+    result = await get_db().ai_autonomous_repair_jobs.update_one(
+        {"_id": job_id, "user_id": user["id"], "status": "queued"},
+        {"$set": {"status": "cancelled", "stage": "cancelled", "message": "Cancelled before a worker started.", "updated_at": now, "finished_at": now}},
+    )
+    if not result.modified_count:
+        job = await get_db().ai_autonomous_repair_jobs.find_one({"_id": job_id, "user_id": user["id"]})
+        if not job:
+            raise HTTPException(status_code=404, detail="Repair job not found")
+        raise HTTPException(status_code=409, detail="This job has already started and cannot be cancelled safely.")
+    return {"job_id": job_id, "status": "cancelled"}
 
 
 MAX_DAYTONA_BROWSER_TESTS_PER_DAY = 2
