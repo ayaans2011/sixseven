@@ -663,31 +663,12 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
     if (!project?.id || project.project_type !== "multi_file" || autonomousJobBusy) return;
     setAutonomousJobBusy(true);
     setAutonomousJob(null);
+    setAutonomousAppliedJobId("");
     try {
       await api.put("/ai/projects/" + project.id + "/files", { files });
       const { data: queued } = await api.post("/ai/projects/" + project.id + "/autonomous-repair");
-      setAutonomousJob({ job_id: queued.job_id, status: "queued", stage: "queued", message: queued.message });
-      const deadline = Date.now() + 30 * 60 * 1000;
-      while (Date.now() < deadline) {
-        await new Promise((resolve) => window.setTimeout(resolve, 2500));
-        const { data: status } = await api.get("/ai/autonomous-repair-jobs/" + queued.job_id);
-        setAutonomousJob(status);
-        if (["completed", "needs_manual_review", "failed", "cancelled"].includes(status.status)) {
-          if (status.result?.files_saved) {
-            const { data: saved } = await api.get("/ai/projects/" + project.id + "/files");
-            setProject({ ...saved, project_type: "multi_file" });
-            setFiles(saved.files || {});
-            setActiveFile(Object.keys(saved.files || {}).sort()[0] || "");
-            setLivePreviewUrl(status.result.preview_url || "");
-          }
-          toast[status.status === "completed" ? "success" : "error"](
-            status.status === "completed" ? "Autonomous repair passed validation." : status.message || "Repair needs manual review."
-          );
-          await loadProjects();
-          return;
-        }
-      }
-      toast.info("The repair is still running. Reopen this project to check its job status.");
+      setAutonomousJob({ job_id: queued.job_id, project_id: project.id, status: "queued", stage: "queued", message: queued.message, repair_attempts: 0 });
+      toast.success("Autonomous repair queued. Progress will continue updating if you navigate away and return.");
     } catch (error) {
       toast.error(formatApiErrorDetail(error.response?.data?.detail) || "Could not start autonomous repair.");
     } finally { setAutonomousJobBusy(false); }
