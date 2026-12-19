@@ -19,6 +19,7 @@ from counters import generate_order_number
 from services import email as email_svc
 from services.notifications import notify_user, notify_admins
 from services.invoice import generate_invoice_pdf
+from routes.ai_credits import verify_and_credit_topup
 
 router = APIRouter(prefix="/api/orders", tags=["orders"])
 
@@ -460,6 +461,18 @@ async def zapupi_webhook(request: Request):
         if not provider_order_id:
             return {"status": "ok"}
         db = get_db()
+        # AI credit top-ups live in their own collection, not db.payments/orders.
+        # Verify with ZapUPI's status API before crediting; never trust webhook fields.
+        ai_topup = await db.ai_credit_topups.find_one({
+            "provider": "zapupi", "provider_order_id": provider_order_id
+        })
+        if ai_topup:
+            result = await verify_and_credit_topup(provider_order_id)
+            zapupi_logger.info(
+                "Processed AI credit top-up webhook: order=%s status=%s",
+                provider_order_id, result.get("status")
+            )
+            return {"status": "ok"}
         payment = await db.payments.find_one({
             "provider": "zapupi", "provider_order_id": provider_order_id})
         if not payment:
