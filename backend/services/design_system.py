@@ -188,6 +188,7 @@ def build_design_brief(prompt: str) -> dict[str, Any] | None:
     return {
         "site_type": site_type,
         "visual_style": style,
+        "design_tokens": css_variables,
         "audience": audience,
         "primary_goal": primary_goal,
         "layout": {
