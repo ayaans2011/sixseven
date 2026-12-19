@@ -84,3 +84,14 @@ def test_browser_script_checks_responsive_layout_and_safe_interactions():
     assert 'blocked_words' in script
     assert '"forms_inspected"' in script
     assert 'page.locator("form").count()' in script
+
+
+
+def test_browser_script_runs_visual_design_audit_and_gates_quality():
+    from services.daytona_browser import BROWSER_SCRIPT
+
+    assert "visual_audit" in BROWSER_SCRIPT
+    assert "undersized_buttons" in BROWSER_SCRIPT
+    assert "inconsistent_button_heights" in BROWSER_SCRIPT
+    assert "undersized_fields" in BROWSER_SCRIPT
+    assert 'visual_audit["score"] >= 70' in BROWSER_SCRIPT
