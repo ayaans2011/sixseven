@@ -185,6 +185,7 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
   const [errorMessage, setErrorMessage] = useState("");
   const [repairing, setRepairing] = useState(false);
   const [planning, setPlanning] = useState(false);
+  const [planningMessage, setPlanningMessage] = useState("");
   const [projectPlan, setProjectPlan] = useState(null);
   const [previewVersion, setPreviewVersion] = useState(0);
   const [previewWidth, setPreviewWidth] = useState("100%");
@@ -306,21 +307,36 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
 
 
 
+  const waitForAgentPlan = async (requestPrompt) => {
+    const { data: queued } = await api.post("/ai/agent/plan", { prompt: requestPrompt });
+    if (queued.credit_balance != null) setCreditBalance(queued.credit_balance);
+    setPlanningMessage(queued.message || "Your plan is queued.");
+    const deadline = Date.now() + 4 * 60 * 1000;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => window.setTimeout(resolve, 1500));
+      const { data: status } = await api.get(`/ai/agent/plan/${queued.job_id}`);
+      setPlanningMessage(status.message || "The AI is preparing your plan.");
+      if (status.status === "completed" && status.plan) return status.plan;
+      if (status.status === "failed") throw new Error(status.message || "The AI could not prepare this plan.");
+    }
+    throw new Error("Planning is taking longer than expected. Your job remains saved; please retry shortly.");
+  };
+
   const planProject = async () => {
     if (prompt.trim().length < 30) {
       toast.error("Describe your project in at least 30 characters before planning.");
       return;
     }
     setPlanning(true);
+    setPlanningMessage("Submitting your planning request…");
     setProjectPlan(null);
     try {
-      const { data } = await api.post("/ai/agent/plan", { prompt: prompt.trim() });
-      setProjectPlan(data.plan);
-      await loadProjects();
+      const plan = await waitForAgentPlan(prompt.trim());
+      setProjectPlan(plan);
+      setPlanningMessage("");
       toast.success("Your implementation plan is ready.");
     } catch (error) {
-      await loadProjects();
-      toast.error(formatApiErrorDetail(error.response?.data?.detail) || "Could not create a project plan.");
+      toast.error(error.message || formatApiErrorDetail(error.response?.data?.detail) || "Could not create a project plan.");
     } finally { setPlanning(false); }
   };
 
@@ -351,11 +367,13 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
       if (mode === "multi_file") {
         if (runAutonomously) {
           updateAgentStep("Planning implementation", "running", "Creating a structured plan before generating the project.");
-          const { data: planned } = await api.post("/ai/agent/plan", { prompt: requestText });
-          setProjectPlan(planned.plan);
-          const planContext = [planned.plan.summary, ...(planned.plan.steps || []).map((step) => `${step.title}: ${step.description}. Validation: ${step.validation || "Check the completed implementation."}`)].join("\n").slice(0, 3200);
+          setPlanningMessage("Submitting the implementation plan…");
+          const plannedPlan = await waitForAgentPlan(requestText);
+          setProjectPlan(plannedPlan);
+          const planContext = [plannedPlan.summary, ...(plannedPlan.steps || []).map((step) => `${step.title}: ${step.description}. Validation: ${step.validation || "Check the completed implementation."}`)].join("\n").slice(0, 3200);
           requestText = `${requestText}\n\nImplementation plan to follow:\n${planContext}`.slice(0, 7900);
-          updateAgentStep("Planning implementation", "complete", `${planned.plan.steps?.length || 0} implementation steps prepared.`);
+          setPlanningMessage("");
+          updateAgentStep("Planning implementation", "complete", `${plannedPlan.steps?.length || 0} implementation steps prepared.`);
         }
         const { data: queued } = await api.post("/ai/agent/generate", { prompt: requestText, title: title.trim() || undefined });
         if (queued.credit_balance != null) setCreditBalance(queued.credit_balance);
@@ -996,6 +1014,7 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
               <button type="button" onClick={planProject} data-testid="ai-plan-button" disabled={planning || loading || prompt.trim().length < 30} className="w-full min-h-10 flex items-center justify-center gap-2 border border-[#00509E] text-[#00509E] hover:bg-blue-50 disabled:opacity-50 text-sm font-semibold rounded-sm px-4 py-2">
                 {planning ? <><Loader2 size={15} className="animate-spin" /> Planning project…</> : <><Sparkles size={15} /> Plan before generating</>}
               </button>
+              {planning && planningMessage && <p className="text-xs text-gray-600" role="status" data-testid="ai-planning-status">{planningMessage}</p>}
               <button type="submit" data-testid="ai-generate-button" disabled={loading || prompt.trim().length < (mode === "multi_file" ? 30 : 20)} className="w-full min-h-11 flex items-center justify-center gap-2 bg-[#00509E] hover:bg-[#003E7A] disabled:opacity-50 text-white text-sm font-semibold rounded-sm px-4 py-3">
                 {loading ? <><Loader2 size={16} className="animate-spin" /> Generating project…</> : <><Sparkles size={16} /> Generate {mode === "multi_file" ? "full project" : "website"} <ArrowUpRight size={16} /></>}
               </button>
