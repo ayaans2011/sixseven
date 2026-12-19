@@ -421,6 +421,7 @@ def test_generate_project_files_never_exceeds_hard_output_budget(monkeypatch):
     usage = {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
     responses = iter([
         ('{"files":{"index.html":"Home"}}', usage, "gemini", "test-model"),
+        ('{"files":{"index.html":"<html>unfinished', usage, "gemini", "test-model"),
         ('{"files":{"index.html":"<html>Complete</html>"}}', usage, "gemini", "test-model"),
     ])
     budgets = []
@@ -432,4 +433,4 @@ def test_generate_project_files_never_exceeds_hard_output_budget(monkeypatch):
     monkeypatch.setattr(ai_agent, "_request_project_json", fake_request)
     result = ai_agent.generate_project_files("Create a website.", max_output_tokens=50000)
     assert "index.html" in result
-    assert budgets == [8192, 16000]
+    assert budgets == [4096, 8192, 16000]
