@@ -254,10 +254,6 @@ def _request_project_json(prompt: str, max_output_tokens: int | None = None, ret
                 model = fallback_body["model"]
                 provider = "groq-fallback"
         if response.status_code >= 400:
-            try:
-                message = response.json().get("error", {}).get("message", "Provider request failed")
-            except (ValueError, AttributeError):
-                message = "Provider request failed"
             # Never log prompts, credentials, or provider response bodies.
             error_code = _generation_error_code(response.status_code)
             logger.error("Agent provider request failed: provider=%s model=%s status=%s error_code=%s output_budget=%s",
