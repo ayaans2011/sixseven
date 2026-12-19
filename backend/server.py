@@ -172,13 +172,17 @@ async def startup():
     await _seed_default_content()
     await _seed_default_services()
     global agent_generation_worker_task, agent_plan_worker_task, autonomous_repair_worker_task
-    from services.agent_generation_worker import run_agent_generation_worker
-    from services.agent_plan_worker import run_agent_plan_worker
-    from services.autonomous_repair_worker import run_autonomous_repair_worker
-    agent_generation_worker_task = asyncio.create_task(run_agent_generation_worker(), name="agent-generation-worker")
-    agent_plan_worker_task = asyncio.create_task(run_agent_plan_worker(), name="agent-plan-worker")
-    autonomous_repair_worker_task = asyncio.create_task(run_autonomous_repair_worker(), name="autonomous-repair-worker")
-    logger.info("Agent generation, AI planning and autonomous repair background workers started")
+    embedded_workers_enabled = os.environ.get("ZEROAXIS_EMBEDDED_WORKERS_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
+    if embedded_workers_enabled:
+        from services.agent_generation_worker import run_agent_generation_worker
+        from services.agent_plan_worker import run_agent_plan_worker
+        from services.autonomous_repair_worker import run_autonomous_repair_worker
+        agent_generation_worker_task = asyncio.create_task(run_agent_generation_worker(), name="agent-generation-worker")
+        agent_plan_worker_task = asyncio.create_task(run_agent_plan_worker(), name="agent-plan-worker")
+        autonomous_repair_worker_task = asyncio.create_task(run_autonomous_repair_worker(), name="autonomous-repair-worker")
+        logger.info("Embedded AI background workers started")
+    else:
+        logger.info("Embedded AI background workers disabled; dedicated worker service is expected to process MongoDB queues")
     logger.info("ZEROAXIS backend started")
 
 
