@@ -116,8 +116,8 @@ def test_request_project_json_surfaces_rate_limit_without_retry(monkeypatch):
     import services.ai_agent as ai_agent
 
     calls = []
-    monkeypatch.setenv("AI_PROVIDER", "groq")
-    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    monkeypatch.setenv("AI_PROVIDER", "aicredits")
+    monkeypatch.setenv("AICREDITS_API_KEY", "test-key")
     monkeypatch.delenv("AI_MODEL", raising=False)
 
     def fake_post(url, **kwargs):
@@ -176,38 +176,32 @@ def test_request_project_json_supports_aicredits(monkeypatch):
     assert "index.html" in result
 
 
-def test_aicredits_uses_groq_fallback_on_rate_limit(monkeypatch):
+def test_aicredits_does_not_use_groq_fallback(monkeypatch):
     from types import SimpleNamespace
     import services.ai_agent as ai_agent
 
     calls = []
-
-    def fake_post(url, **kwargs):
-        calls.append((url, kwargs))
-        if "aicredits.in" in url:
-            return SimpleNamespace(
-                status_code=429,
-                headers={},
-                json=lambda: {"error": {"message": "rate limited"}},
-            )
-        return SimpleNamespace(
-            status_code=200,
-            json=lambda: {"choices": [{"message": {"content": '{"files":{"index.html":"<html>Fallback</html>"}}'}}]},
-        )
-
     monkeypatch.setenv("AI_PROVIDER", "aicredits")
     monkeypatch.setenv("AICREDITS_API_KEY", "test-aicredits-key")
     monkeypatch.setenv("AICREDITS_MODEL", "openai/gpt-oss-120b")
     monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
     monkeypatch.setenv("AI_ALLOW_GROQ_FALLBACK", "true")
+
+    def fake_post(url, **kwargs):
+        calls.append(url)
+        return SimpleNamespace(
+            status_code=429,
+            headers={"Retry-After": "30"},
+            json=lambda: {"error": {"message": "rate limited"}},
+        )
+
     monkeypatch.setattr(ai_agent.requests, "post", fake_post)
+    with pytest.raises(HTTPException) as exc:
+        ai_agent._request_project_json("Create a small website")
 
-    result = ai_agent._request_project_json("Create a small website")
-
-    assert len(calls) == 2
-    assert calls[1][0] == "https://api.groq.com/openai/v1/chat/completions"
-    assert calls[1][1]["headers"]["Authorization"] == "Bearer test-groq-key"
-    assert "index.html" in result
+    assert exc.value.status_code == 429
+    assert len(calls) == 1
+    assert all("groq.com" not in url for url in calls)
 
 
 
@@ -228,13 +222,7 @@ def test_aicredits_migrates_old_qwen_model_id(monkeypatch):
     assert ai_agent.resolve_provider_model("aicredits", "") == "qwen/qwen3-coder"
 
 
-def test_groq_fallback_is_disabled_unless_explicitly_enabled(monkeypatch):
-    import services.ai_agent as ai_agent
 
-    monkeypatch.delenv("AI_ALLOW_GROQ_FALLBACK", raising=False)
-    assert ai_agent.groq_fallback_enabled() is False
-    monkeypatch.setenv("AI_ALLOW_GROQ_FALLBACK", "true")
-    assert ai_agent.groq_fallback_enabled() is True
 
 
 def test_output_token_limit_is_bounded(monkeypatch):
@@ -257,7 +245,6 @@ def test_request_project_json_uses_canonical_qwen_even_if_legacy_model_is_set(mo
     monkeypatch.setenv("AICREDITS_API_KEY", "aicredits-key")
     monkeypatch.setenv("AI_MODEL", "openai/gpt-oss-120b")
     monkeypatch.delenv("AICREDITS_MODEL", raising=False)
-    monkeypatch.delenv("AI_ALLOW_GROQ_FALLBACK", raising=False)
 
     def fake_post(url, **kwargs):
         captured["model"] = kwargs["json"]["model"]
@@ -494,8 +481,8 @@ def test_request_project_json_detects_openai_compatible_length_finish_reason(mon
     from types import SimpleNamespace
     import services.ai_agent as ai_agent
 
-    monkeypatch.setenv("AI_PROVIDER", "groq")
-    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    monkeypatch.setenv("AI_PROVIDER", "aicredits")
+    monkeypatch.setenv("AICREDITS_API_KEY", "test-key")
     monkeypatch.delenv("AI_MODEL", raising=False)
     monkeypatch.setattr(
         ai_agent.requests,

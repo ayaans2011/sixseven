@@ -56,10 +56,6 @@ def resolve_provider_model(provider: str, legacy_model: str = "") -> str:
     return legacy_model
 
 
-def groq_fallback_enabled() -> bool:
-    """Paid/alternate-provider fallback is opt-in to avoid surprise usage."""
-    return os.environ.get("AI_ALLOW_GROQ_FALLBACK", "").strip().lower() in {"1", "true", "yes"}
-
 def openrouter_fallback_enabled() -> bool:
     """OpenRouter fallback is opt-in; configure a free model to avoid paid routing."""
     return os.environ.get("AI_ALLOW_OPENROUTER_FALLBACK", "").strip().lower() in {"1", "true", "yes"}
@@ -155,10 +151,7 @@ def _request_project_json(prompt: str, max_output_tokens: int | None = None, ret
     model = os.environ.get("AI_MODEL", "").strip()
     if provider == "aicredits":
         model = resolve_provider_model(provider, model)
-    if provider == "groq":
-        api_key = os.environ.get("GROQ_API_KEY", "").strip()
-        key_name = "GROQ_API_KEY"
-    elif provider == "aicredits":
+    if provider == "aicredits":
         api_key = os.environ.get("AICREDITS_API_KEY", "").strip()
         key_name = "AICREDITS_API_KEY"
     else:
@@ -197,11 +190,8 @@ def _request_project_json(prompt: str, max_output_tokens: int | None = None, ret
                 },
                 timeout=(10, 120),
             )
-        elif provider in {"groq", "aicredits", "openai", "openai-compatible"}:
-            if provider == "groq":
-                base_url = "https://api.groq.com/openai/v1"
-                model = model or "openai/gpt-oss-120b"
-            elif provider == "aicredits":
+        elif provider in {"aicredits", "openai", "openai-compatible"}:
+            if provider == "aicredits":
                 base_url = "https://api.aicredits.in/v1"
                 model = model or os.environ.get("AICREDITS_MODEL", "").strip()
                 if not model:
@@ -272,21 +262,6 @@ def _request_project_json(prompt: str, max_output_tokens: int | None = None, ret
                 )
                 model = fallback_model
                 provider = "openrouter-fallback"
-        if provider == "aicredits" and groq_fallback_enabled() and (response.status_code == 429 or response.status_code >= 500):
-            groq_key = os.environ.get("GROQ_API_KEY", "").strip()
-            if groq_key:
-                import logging
-                logging.getLogger(__name__).warning("AICredits temporarily unavailable; trying configured Groq fallback.")
-                fallback_body = dict(request_body)
-                fallback_body["model"] = os.environ.get("GROQ_FALLBACK_MODEL", "openai/gpt-oss-120b")
-                response = requests.post(
-                    "https://api.groq.com/openai/v1/chat/completions",
-                    headers={"Authorization": f"Bearer {groq_key}", "Content-Type": "application/json"},
-                    json=fallback_body,
-                    timeout=(10, 120),
-                )
-                model = fallback_body["model"]
-                provider = "groq-fallback"
         if response.status_code >= 400:
             # Never log prompts, credentials, or provider response bodies.
             error_code = _generation_error_code(response.status_code)
