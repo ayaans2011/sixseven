@@ -90,6 +90,8 @@ def test_plan_worker_completes_job_in_background(monkeypatch):
     plan = {"summary": "Build a portal", "steps": [{"title": "UI"}]}
 
     monkeypatch.setattr(agent_plan_worker, "create_agent_plan", lambda _prompt: plan)
+    async def audit_noop(*_args, **_kwargs): return None
+    monkeypatch.setattr("security.audit_log", audit_noop)
 
     result = asyncio.run(agent_plan_worker.process_claimed_plan_job(db, job))
 
