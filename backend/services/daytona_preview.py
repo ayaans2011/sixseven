@@ -16,7 +16,16 @@ PREVIEW_PORT = 4173
 FRONTEND_UPSTREAM_PORT = 4174
 BACKEND_PORT = 8000
 GATEWAY_SCRIPT_PATH = "/tmp/zeroaxis_preview_gateway.py"
-PREVIEW_LIFETIME_SECONDS = 1800
+def _preview_lifetime_seconds() -> int:
+    """Configurable preview session duration, bounded to protect infrastructure."""
+    try:
+        configured = int(os.environ.get("ZEROAXIS_PREVIEW_LIFETIME_SECONDS", "7200"))
+    except (TypeError, ValueError):
+        configured = 7200
+    return max(900, min(configured, 86400))
+
+
+PREVIEW_LIFETIME_SECONDS = _preview_lifetime_seconds()
 MAX_PREVIEW_FILES = 51
 MAX_PREVIEW_BYTES = 2_000_000
 
@@ -386,7 +395,7 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
             )
             link = sandbox.ports.signed_preview_link(
                 PREVIEW_PORT,
-                expires_in_seconds=3600,
+                expires_in_seconds=PREVIEW_LIFETIME_SECONDS,
             )
             backend_url = None
             if backend_enabled:
@@ -404,7 +413,7 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
                 "backend_url": backend_url,
                 "backend_status": "running" if backend_enabled else "not_detected",
                 "api_proxy_status": "enabled" if backend_enabled else "not_needed",
-                "expires_in_seconds": 3600,
+                "expires_in_seconds": PREVIEW_LIFETIME_SECONDS,
                 "sandbox_lifetime_seconds": PREVIEW_LIFETIME_SECONDS,
                 "build_status": build_status,
             }
