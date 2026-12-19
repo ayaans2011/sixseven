@@ -60,7 +60,7 @@ def _estimate_complexity_surcharge_milli(prompt: str) -> int:
         ("tests", "testing", "deployment", "docker", "ci/cd"),
     )
     score += sum(1 for group in feature_groups if any(term in text for term in group))
-    score += min(4, len(re.findall(r"\\b(?:also|additionally|furthermore|including|plus)\\b", text)))
+    score += min(4, len(re.findall(r"\b(?:also|additionally|furthermore|including|plus)\b", text)))
     return min(15_000, score * 500)
 
 
@@ -503,7 +503,7 @@ async def generate_agent_project(data: AgentGenerateIn, user: dict = Depends(get
         await _refund_ai_credits(user, credit_cost, operation_id, "Generation job could not be queued")
         raise
     balance = None if _is_admin_user(user) else round((await get_balance_milli(user["id"])) / 1000, 3)
-    return {"job_id": str(result.inserted_id), "status": "queued", "remaining_today": None, "credit_balance": balance}
+    return {"job_id": str(result.inserted_id), "status": "queued", "remaining_today": None, "credit_balance": balance, "credits_reserved": credit_cost / 1000}
 
 
 @router.get("/agent/generate/{job_id}")
