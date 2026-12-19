@@ -118,3 +118,31 @@ def test_provider_failure_marks_job_failed_and_refunds_reserved_credits(monkeypa
     assert failed_update["status"] == "failed"
     assert failed_update["message"] == "The AI could not finish this project. Please try again."
     assert len(db.ai_projects.inserted) == 0
+
+
+def test_provider_failure_persists_safe_diagnostic_code_and_refunds(monkeypatch):
+    from fastapi import HTTPException
+
+    db = FakeDatabase()
+    job = make_job()
+    refunds = []
+
+    def fail_generation(*_args):
+        raise HTTPException(
+            status_code=429,
+            detail="The AI provider is temporarily rate-limited. Please wait before retrying.",
+        )
+
+    monkeypatch.setattr(worker, "generate_project_files", fail_generation)
+
+    async def refund(*args):
+        refunds.append(args)
+
+    monkeypatch.setattr(worker, "refund_credits", refund)
+    result = asyncio.run(worker.process_claimed_generation_job(db, job))
+
+    assert result == "failed"
+    failed_update = db.ai_generation_jobs.updates[-1][1]["$set"]
+    assert failed_update["error_code"] == "provider_rate_limited"
+    assert failed_update["status"] == "failed"
+    assert refunds
