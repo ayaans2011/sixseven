@@ -333,8 +333,11 @@ def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bo
             'Do not return an array, markdown, prose, or source code.'
             if plan_attempt else ""
         )
+        # Give the first planning call enough room for a useful manifest, then
+        # escalate to the configured project budget if the provider truncates it.
+        manifest_budget = min(budget, 4096) if plan_attempt == 0 else budget
         manifest_raw, manifest_usage, provider, model = _request_project_json(
-            manifest_prompt + retry_instruction, min(budget, 2048), return_usage=True
+            manifest_prompt + retry_instruction, manifest_budget, return_usage=True
         )
         for key in usage:
             usage[key] += int(manifest_usage.get(key, 0) or 0)
@@ -379,17 +382,22 @@ def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bo
         last_error = None
         for attempt in range(2):
             try:
+                # A complete source file often needs substantially more than 4K
+                # output tokens. Start with 8K and escalate the retry to the
+                # configured (hard-capped) budget instead of repeating the same
+                # too-small limit.
+                file_budget = min(budget, 8192) if attempt == 0 else budget
                 raw, file_usage, file_provider, file_model = _request_project_json(
-                    file_prompt + ("" if attempt == 0 else "\nRegenerate this file completely; the previous response was incomplete."),
-                    min(budget, 4096), return_usage=True
+                    file_prompt + ("" if attempt == 0 else "\nRegenerate this file completely. Return the entire file, not a shortened version. Keep the implementation concise but complete; the previous response was incomplete."),
+                    file_budget, return_usage=True
                 )
+                for key in usage:
+                    usage[key] += int(file_usage.get(key, 0) or 0)
                 parsed = parse_object(raw, "file " + path)
                 returned = parsed.get("files")
                 if not isinstance(returned, dict) or set(returned) != {path} or not isinstance(returned[path], str):
                     raise HTTPException(status_code=502, detail="The AI returned an invalid response for " + path + ".")
                 files[path] = returned[path]
-                for key in usage:
-                    usage[key] += int(file_usage.get(key, 0) or 0)
                 provider, model = file_provider, file_model
                 last_error = None
                 break
