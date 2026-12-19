@@ -60,6 +60,10 @@ def groq_fallback_enabled() -> bool:
     """Paid/alternate-provider fallback is opt-in to avoid surprise usage."""
     return os.environ.get("AI_ALLOW_GROQ_FALLBACK", "").strip().lower() in {"1", "true", "yes"}
 
+def openrouter_fallback_enabled() -> bool:
+    """OpenRouter fallback is opt-in; configure a free model to avoid paid routing."""
+    return os.environ.get("AI_ALLOW_OPENROUTER_FALLBACK", "").strip().lower() in {"1", "true", "yes"}
+
 
 ALLOWED_SUFFIXES = {".mjs", ".cjs", ".scss", ".sass", ".vue", ".svelte", ".mdx", ".prisma", ".graphql", ".gql", ".html", ".css", ".js", ".jsx", ".ts", ".tsx", ".json", ".md", ".svg", ".txt", ".py", ".toml", ".yaml", ".yml", ".xml", ".ini", ".cfg", ".go", ".java", ".kt", ".swift", ".rs", ".c", ".h", ".cpp", ".hpp", ".cs", ".php", ".rb", ".sql", ".mod", ".gradle", ".properties"}
 BLOCKED_NAMES = {".env", ".env.local", ".env.production", "id_rsa", "id_ed25519"}
@@ -238,6 +242,36 @@ def _request_project_json(prompt: str, max_output_tokens: int | None = None, ret
                     )
         else:
             raise HTTPException(status_code=500, detail="Unsupported AI_PROVIDER.")
+        # Keep AICredits as the configured primary. OpenRouter is used only when
+        # explicitly enabled and the primary reports exhausted budget, throttling,
+        # or a server-side outage. The default router selects free models only.
+        if provider == "aicredits" and openrouter_fallback_enabled() and (
+            response.status_code in {402, 429} or response.status_code >= 500
+        ):
+            openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+            if openrouter_key:
+                fallback_model = os.environ.get("OPENROUTER_MODEL", "openrouter/free").strip() or "openrouter/free"
+                logger.warning(
+                    "AICredits unavailable; trying explicitly enabled OpenRouter fallback model=%s",
+                    fallback_model,
+                )
+                fallback_body = dict(request_body)
+                fallback_body["model"] = fallback_model
+                fallback_body.pop("max_completion_tokens", None)
+                fallback_body["max_tokens"] = output_budget
+                response = requests.post(
+                    "https://openrouter.ai/api/v1/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {openrouter_key}",
+                        "Content-Type": "application/json",
+                        "HTTP-Referer": os.environ.get("OPENROUTER_SITE_URL", "https://zeroaxis.in"),
+                        "X-Title": "ZEROAXIS AI",
+                    },
+                    json=fallback_body,
+                    timeout=(10, 120),
+                )
+                model = fallback_model
+                provider = "openrouter-fallback"
         if provider == "aicredits" and groq_fallback_enabled() and (response.status_code == 429 or response.status_code >= 500):
             groq_key = os.environ.get("GROQ_API_KEY", "").strip()
             if groq_key:
