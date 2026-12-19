@@ -124,7 +124,39 @@ async def main():
                 await page.wait_for_timeout(200)
                 dimensions = await page.evaluate("() => ({ viewport: window.innerWidth, document: document.documentElement.scrollWidth, horizontal_overflow: document.documentElement.scrollWidth > window.innerWidth + 2, body_height: document.body.scrollHeight })")
                 report["viewport_results"].append(dimensions)
-            report["status"] = "passed" if response and response.status < 400 and not report["page_errors"] and not any(item.get("horizontal_overflow") for item in report["viewport_results"]) else "failed"
+            # Deterministic visual design audit: inspect rendered control geometry and hierarchy.
+            visual_audit = await page.evaluate(r'''() => {
+                const visible = (el) => {
+                    const r = el.getBoundingClientRect();
+                    const s = getComputedStyle(el);
+                    return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
+                };
+                const controls = [...document.querySelectorAll('button, [role="button"], input, select, textarea')].filter(visible);
+                const buttons = controls.filter(el => el.matches('button, [role="button"]'));
+                const fields = controls.filter(el => el.matches('input, select, textarea'));
+                const heights = (items) => items.map(el => Math.round(el.getBoundingClientRect().height));
+                const buttonHeights = heights(buttons);
+                const fieldHeights = heights(fields);
+                const undersizedButtons = buttonHeights.filter(h => h < 40).length;
+                const undersizedFields = fieldHeights.filter(h => h < 40).length;
+                const spread = values => values.length > 1 ? Math.max(...values) - Math.min(...values) : 0;
+                const h1Count = document.querySelectorAll('h1').length;
+                const findings = [];
+                if (undersizedButtons) findings.push({severity: 'high', code: 'undersized_buttons', count: undersizedButtons, detail: 'Visible buttons below 40px height'});
+                if (undersizedFields) findings.push({severity: 'medium', code: 'undersized_fields', count: undersizedFields, detail: 'Visible form controls below 40px height'});
+                if (spread(buttonHeights) > 14) findings.push({severity: 'medium', code: 'inconsistent_button_heights', spread: spread(buttonHeights), detail: 'Button heights vary significantly'});
+                if (spread(fieldHeights) > 14) findings.push({severity: 'medium', code: 'inconsistent_field_heights', spread: spread(fieldHeights), detail: 'Form control heights vary significantly'});
+                if (h1Count !== 1) findings.push({severity: 'low', code: 'heading_hierarchy', count: h1Count, detail: 'Expected one primary H1 heading'});
+                let score = 100;
+                score -= Math.min(35, undersizedButtons * 8);
+                score -= Math.min(20, undersizedFields * 5);
+                if (spread(buttonHeights) > 14) score -= 12;
+                if (spread(fieldHeights) > 14) score -= 8;
+                if (h1Count !== 1) score -= 8;
+                return {score: Math.max(0, score), controls_checked: controls.length, buttons_checked: buttons.length, fields_checked: fields.length, findings};
+            }''')
+            report["visual_audit"] = visual_audit
+            report["status"] = "passed" if response and response.status < 400 and not report["page_errors"] and not any(item.get("horizontal_overflow") for item in report["viewport_results"]) and visual_audit["score"] >= 70 else "failed"
         await context.close()
         await browser.close()
     with open("/tmp/zeroaxis_playwright_report.json", "w", encoding="utf-8") as handle:
