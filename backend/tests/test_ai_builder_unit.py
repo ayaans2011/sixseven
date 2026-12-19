@@ -3,7 +3,7 @@ import asyncio
 import pytest
 from fastapi import HTTPException
 
-from routes.ai_builder import AgentRepairIn, GenerateWebsiteIn, ReviseWebsiteIn, UpdateWebsiteIn, _extract_html, _generate_html, repair_agent_project
+from routes.ai_builder import AgentRepairIn, GenerateWebsiteIn, ReviseWebsiteIn, UpdateWebsiteIn, MAX_AUTONOMOUS_REPAIR_ATTEMPTS, _extract_html, _generate_html, repair_agent_project, autonomously_repair_agent_project
 
 
 def test_extract_html_accepts_complete_document():
@@ -236,3 +236,19 @@ def test_agent_repair_returns_proposal_without_overwriting_saved_files(monkeypat
     assert original_files["index.html"].find("Original") >= 0
     assert len(db.ai_revisions.inserted) == 1
     assert db.ai_revisions.inserted[0]["kind"] == "agent_repair"
+
+
+def test_autonomous_repair_is_bounded_to_three_ai_repairs():
+    assert MAX_AUTONOMOUS_REPAIR_ATTEMPTS == 3
+
+
+def test_autonomous_repair_endpoint_is_registered():
+    from routes.ai_builder import router
+
+    matching = [
+        route for route in router.routes
+        if getattr(route, "path", "") == "/api/ai/projects/{project_id}/autonomous-repair"
+    ]
+    assert len(matching) == 1
+    assert "POST" in matching[0].methods
+    assert autonomously_repair_agent_project is matching[0].endpoint

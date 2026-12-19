@@ -1041,6 +1041,162 @@ async def get_agent_project_diagnostics(project_id: str, user: dict = Depends(ge
 
 
 
+
+MAX_AUTONOMOUS_REPAIR_ATTEMPTS = 3
+
+
+@router.post("/projects/{project_id}/autonomous-repair")
+async def autonomously_repair_agent_project(project_id: str, user: dict = Depends(get_current_user)):
+    """Build, browser-test, and apply up to three AI repair attempts in an isolated preview."""
+    try:
+        oid = ObjectId(project_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if not os.environ.get("DAYTONA_API_KEY", "").strip():
+        raise HTTPException(status_code=503, detail="Live preview is not configured on this server.")
+
+    db = get_db()
+    project = await db.ai_projects.find_one(
+        {"_id": oid, "user_id": user["id"], "project_type": "multi_file"},
+        {"files": 1, "prompt": 1, "title": 1, "preview_sandbox_id": 1},
+    )
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    try:
+        candidate_files = validate_project_files(
+            json.dumps({"files": project.get("files", {})}, ensure_ascii=False)
+        )
+    except (ValueError, HTTPException) as exc:
+        raise HTTPException(status_code=422, detail="The project's source files are invalid.") from exc
+
+    now = datetime.now(timezone.utc)
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+    runs_today = await db.ai_autonomous_repair_runs.count_documents({
+        "user_id": user["id"], "created_at": {"$gte": day_start},
+    })
+    if runs_today >= 1:
+        raise HTTPException(status_code=429, detail="The daily autonomous repair limit has been reached.")
+
+    run_id = str(uuid.uuid4())
+    created_at = now.isoformat()
+    await db.ai_autonomous_repair_runs.insert_one({
+        "_id": run_id, "user_id": user["id"], "project_id": str(oid),
+        "status": "running", "repair_attempts": 0, "created_at": created_at,
+    })
+
+    previous_sandbox_id = project.get("preview_sandbox_id")
+    last_error = ""
+    validation_history = []
+    for validation_number in range(MAX_AUTONOMOUS_REPAIR_ATTEMPTS + 1):
+        try:
+            preview = await asyncio.to_thread(
+                create_daytona_preview, candidate_files, str(oid), previous_sandbox_id
+            )
+            previous_sandbox_id = preview.get("sandbox_id")
+            browser = await asyncio.to_thread(run_daytona_browser_tests, previous_sandbox_id)
+            validation_history.append({
+                "validation": validation_number + 1,
+                "build_status": preview.get("build_status", "passed"),
+                "browser_status": browser.get("status", "unknown"),
+                "page_error_count": len(browser.get("page_errors", [])),
+                "console_error_count": len(browser.get("console_errors", [])),
+                "links_navigated": browser.get("links_navigated", 0),
+                "buttons_clicked": browser.get("buttons_clicked", 0),
+                "viewport_results": browser.get("viewport_results", []),
+            })
+            last_error = json.dumps({
+                "build": preview.get("build_status"),
+                "browser": browser,
+            }, ensure_ascii=False)[:12000]
+            if browser.get("status") == "passed" and not browser.get("page_errors"):
+                await db.ai_projects.update_one(
+                    {"_id": oid, "user_id": user["id"]},
+                    {"$set": {
+                        "files": candidate_files,
+                        "preview_sandbox_id": previous_sandbox_id,
+                        "preview_created_at": datetime.now(timezone.utc).isoformat(),
+                        "autonomous_repair_verified_at": datetime.now(timezone.utc).isoformat(),
+                    }},
+                )
+                finished = datetime.now(timezone.utc).isoformat()
+                await db.ai_autonomous_repair_runs.update_one(
+                    {"_id": run_id},
+                    {"$set": {"status": "passed", "repair_attempts": validation_number,
+                              "validation_history": validation_history, "finished_at": finished}},
+                )
+                await audit_log("ai_agent_autonomous_repair_passed", user["id"], user.get("email"), "ai_project", str(oid))
+                return {
+                    "project_id": project_id, "run_id": run_id, "status": "passed",
+                    "repair_attempts": validation_number, "validation_history": validation_history,
+                    "files_saved": True, "preview_url": preview.get("preview_url"),
+                }
+        except (DaytonaBuildError, DaytonaPreviewError) as exc:
+            last_error = str(exc)[:8000]
+            validation_history.append({
+                "validation": validation_number + 1, "build_status": "failed",
+                "error": last_error,
+            })
+        except DaytonaNotConfigured as exc:
+            await db.ai_autonomous_repair_runs.update_one(
+                {"_id": run_id}, {"$set": {"status": "failed", "message": str(exc)[:300],
+                                           "finished_at": datetime.now(timezone.utc).isoformat()}},
+            )
+            raise HTTPException(status_code=503, detail=str(exc))
+
+        if validation_number >= MAX_AUTONOMOUS_REPAIR_ATTEMPTS:
+            break
+
+        repair_cost = MULTIFILE_REVISION_COST
+        operation_id = await _reserve_ai_credits(user, repair_cost, "Autonomous AI project repair")
+        repair_prompt = (
+            "You are repairing a generated web application. Fix the concrete build/runtime/browser-test failures below. "
+            "Preserve the existing framework, architecture, visual design, routes, and working features. "
+            "Make the smallest targeted changes needed. Do not remove functionality to hide errors. "
+            "Return the complete updated file map with all required files. "
+            "\nOriginal project request: " + str(project.get("prompt", ""))[:2500] +
+            "\nValidation failure report: " + last_error[:10000] +
+            "\nCurrent source files JSON: " + json.dumps({"files": candidate_files}, ensure_ascii=False)[:MAX_PROJECT_CHARS]
+        )
+        try:
+            repaired_files, usage, provider_name, model_name = await asyncio.to_thread(
+                generate_project_files, repair_prompt,
+                8192 if _is_admin_user(user) else 4096, True,
+            )
+            from routes.ai_credits import record_ai_usage
+            await record_ai_usage(
+                user_id=user["id"], operation_id="autonomous-repair:" + run_id + ":" + str(validation_number + 1),
+                operation="autonomous_project_repair", provider=provider_name, model=model_name,
+                usage=usage, project_id=str(oid),
+            )
+            candidate_files = validate_project_files(
+                json.dumps({"files": repaired_files}, ensure_ascii=False)
+            )
+            await db.ai_autonomous_repair_runs.update_one(
+                {"_id": run_id},
+                {"$set": {"repair_attempts": validation_number + 1,
+                          "last_repair_at": datetime.now(timezone.utc).isoformat()}},
+            )
+        except Exception:
+            await _refund_ai_credits(user, repair_cost, operation_id, "Autonomous AI repair failed")
+            logger.exception("Autonomous project repair failed: project_id=%s run_id=%s", project_id, run_id)
+            last_error = "The AI could not produce a valid repair proposal. The original project was preserved."
+            break
+
+    finished = datetime.now(timezone.utc).isoformat()
+    await db.ai_autonomous_repair_runs.update_one(
+        {"_id": run_id},
+        {"$set": {"status": "needs_manual_review", "validation_history": validation_history,
+                  "message": last_error[:1000], "finished_at": finished}},
+    )
+    await audit_log("ai_agent_autonomous_repair_incomplete", user["id"], user.get("email"), "ai_project", str(oid))
+    return {
+        "project_id": project_id, "run_id": run_id, "status": "needs_manual_review",
+        "repair_attempts": min(len(validation_history) - 1, MAX_AUTONOMOUS_REPAIR_ATTEMPTS),
+        "validation_history": validation_history, "files_saved": False,
+        "message": "The original project files were preserved because the repaired version did not pass validation.",
+    }
+
+
 MAX_DAYTONA_BROWSER_TESTS_PER_DAY = 2
 
 
