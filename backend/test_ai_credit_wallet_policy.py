@@ -30,3 +30,24 @@ def test_live_credit_payments_are_disabled_unless_explicitly_enabled(monkeypatch
     assert _payments_enabled() is False
     monkeypatch.setenv("AI_CREDIT_PAYMENTS_ENABLED", "true")
     assert _payments_enabled() is True
+
+
+def test_generation_credit_surcharge_scales_with_requested_complexity():
+    from routes.ai_builder import _estimate_complexity_surcharge_milli
+
+    simple = _estimate_complexity_surcharge_milli("Build a simple one-page personal portfolio.")
+    complex_prompt = (
+        "Build a multi-page React application with MongoDB database, authentication, "
+        "admin roles, payments, API backend, analytics dashboard, realtime chat, "
+        "notifications, routing, automated tests and deployment."
+    )
+    complex = _estimate_complexity_surcharge_milli(complex_prompt)
+    assert simple == 0
+    assert complex > simple
+    assert complex <= 15_000
+
+
+def test_generation_complexity_surcharge_is_bounded():
+    from routes.ai_builder import _estimate_complexity_surcharge_milli
+
+    assert _estimate_complexity_surcharge_milli("database " * 5000) == 15_000
