@@ -45,16 +45,42 @@ VISUAL_INSPECTION_COST = 1_000
 AI_PLAN_COST = 1_000
 
 
-async def _reserve_ai_credits(user: dict, cost: int, description: str):
+def _complexity_multiplier(prompt: str = "", file_count: int = 1) -> int:
+    """Conservative server-side workload tier; never trusts a client-supplied price."""
+    value = (prompt or "").lower()
+    score = 0
+    score += 2 if len(value) > 1200 else 1 if len(value) > 500 else 0
+    score += 2 if file_count >= 15 else 1 if file_count >= 7 else 0
+    groups = (
+        ("fullstack", ("backend", "database", "api", "authentication", "auth", "postgres", "mongodb", "payments")),
+        ("advanced", ("dashboard", "admin panel", "real-time", "realtime", "websocket", "role-based", "multi-tenant", "integration")),
+        ("complex", ("e-commerce", "ecommerce", "booking", "workflow", "analytics", "multi-page", "multilingual", "upload")),
+    )
+    for _, terms in groups:
+        if any(term in value for term in terms):
+            score += 2
+    return 6 if score >= 6 else 4 if score >= 4 else 2 if score >= 2 else 1
+
+
+async def _reserve_ai_credits(user: dict, cost: int, description: str, complexity_text: str = "", file_count: int = 1):
     operation_id = "ai:" + str(uuid.uuid4())
+    multiplier = _complexity_multiplier(complexity_text, file_count)
+    charged_cost = cost * multiplier
     if not _is_admin_user(user):
-        await charge_credits(user["id"], cost, operation_id, description)
+        await charge_credits(user["id"], charged_cost, operation_id,
+                             f"{description} ({multiplier}x workload tier)")
     return operation_id
 
 
 async def _refund_ai_credits(user: dict, cost: int, operation_id: str, reason: str):
     if not _is_admin_user(user):
-        await refund_credits(user["id"], cost, operation_id, reason)
+        # Refund the exact amount reserved, including any workload multiplier.
+        db = get_db()
+        entry = await db.ai_credit_ledger.find_one(
+            {"operation_id": operation_id, "user_id": user["id"], "status": "charged"}
+        )
+        actual_cost = abs(int(entry.get("delta_milli", -cost))) if entry else cost
+        await refund_credits(user["id"], actual_cost, operation_id, reason)
 
 
 def _is_admin_user(user: dict) -> bool:
@@ -286,7 +312,7 @@ async def generate_website(data: GenerateWebsiteIn, user: dict = Depends(get_cur
     if len(data.prompt.strip()) < 20:
         raise HTTPException(status_code=422, detail="Please describe your website in at least 20 non-space characters.")
     db = get_db()
-    operation_id = await _reserve_ai_credits(user, HTML_GENERATION_COST, "HTML website generation")
+    operation_id = await _reserve_ai_credits(user, HTML_GENERATION_COST, "HTML website generation", data.prompt)
     try:
         html, usage, provider_name, model_name = await asyncio.to_thread(
             _generate_html, data.prompt.strip(), None, 8192 if _is_admin_user(user) else 3072, True
@@ -389,7 +415,7 @@ async def revise_project(project_id: str, data: ReviseWebsiteIn, user: dict = De
     if not existing_html or len(existing_html) > MAX_REVISION_INPUT_CHARS:
         raise HTTPException(status_code=413, detail="This project is too large for AI revision right now. Use the source editor instead.")
 
-    operation_id = await _reserve_ai_credits(user, HTML_REVISION_COST, "HTML website revision")
+    operation_id = await _reserve_ai_credits(user, HTML_REVISION_COST, "HTML website revision", data.instruction)
     try:
         html = await asyncio.to_thread(_generate_html, data.instruction.strip(), existing_html, 8192 if _is_admin_user(user) else 3072)
         html = _extract_html(html)
@@ -459,7 +485,7 @@ async def generate_agent_project(data: AgentGenerateIn, user: dict = Depends(get
         raise HTTPException(status_code=422, detail="Please describe the application in at least 30 non-space characters.")
     db = get_db()
     now = datetime.now(timezone.utc)
-    operation_id = await _reserve_ai_credits(user, MULTIFILE_GENERATION_COST, "Multi-file website generation")
+    operation_id = await _reserve_ai_credits(user, MULTIFILE_GENERATION_COST, "Multi-file website generation", prompt)
     created_at = now.isoformat()
     job = {
         "user_id": user["id"],
@@ -658,7 +684,7 @@ async def revise_agent_project_files(project_id: str, data: AgentReviseFilesIn, 
     if not existing_files:
         raise HTTPException(status_code=422, detail="This project has no source files to revise.")
 
-    operation_id = await _reserve_ai_credits(user, MULTIFILE_REVISION_COST, "Multi-file project revision")
+    operation_id = await _reserve_ai_credits(user, MULTIFILE_REVISION_COST, "Multi-file project revision", data.instruction, len(existing_files))
 
     revision_prompt = (
         "Modify the existing multi-file project according to the user's follow-up request. "
@@ -721,7 +747,7 @@ async def repair_agent_project(project_id: str, data: AgentRepairIn, user: dict 
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     existing_files = project.get("files") or {}
-    operation_id = await _reserve_ai_credits(user, MULTIFILE_REVISION_COST, "AI project repair")
+    operation_id = await _reserve_ai_credits(user, MULTIFILE_REVISION_COST, "AI project repair", data.instruction + " " + data.error_message, len(existing_files))
     repair_prompt = (
         "Repair this existing project while preserving its architecture and unrelated features. "
         "Return the complete corrected file map, including unchanged files needed by the project. "
@@ -941,6 +967,7 @@ async def create_agent_project_preview(project_id: str, user: dict = Depends(get
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
+    preview_operation_id = await _reserve_ai_credits(user, 3_000, "Live preview launch")
     try:
         result = await asyncio.to_thread(
             create_daytona_preview,
@@ -949,14 +976,18 @@ async def create_agent_project_preview(project_id: str, user: dict = Depends(get
             project.get("preview_sandbox_id"),
         )
     except DaytonaNotConfigured as exc:
+        await _refund_ai_credits(user, 3_000, preview_operation_id, "Live preview is not configured")
         raise HTTPException(status_code=503, detail=str(exc))
     except DaytonaBuildError as exc:
+        await _refund_ai_credits(user, 3_000, preview_operation_id, "Live preview build failed")
         logger.warning("Daytona project build failed for project_id=%s: %s", project_id, str(exc)[:300])
         raise HTTPException(status_code=409, detail=str(exc))
     except DaytonaPreviewError as exc:
+        await _refund_ai_credits(user, 3_000, preview_operation_id, "Live preview failed")
         logger.warning("Daytona preview failed for project_id=%s: %s", project_id, str(exc)[:300])
         raise HTTPException(status_code=502, detail=str(exc))
     except Exception:
+        await _refund_ai_credits(user, 3_000, preview_operation_id, "Live preview failed")
         logger.exception("Unexpected Daytona preview failure for project_id=%s", project_id)
         raise HTTPException(status_code=502, detail="Could not create a live preview. Please try again.")
 
@@ -1186,7 +1217,7 @@ async def _execute_autonomous_repair(project_id: str, user: dict, job_id: Option
             return {"project_id": project_id, "status": "cancelled", "files_saved": False, "message": "Repair cancelled before the next AI repair. Original files were preserved.", "repair_attempts": validation_number, "validation_history": validation_history}
         await update_job("ai_repair", f"AI is preparing repair attempt {validation_number + 1} of {MAX_AUTONOMOUS_REPAIR_ATTEMPTS}.", repair_attempts=validation_number, validation_history=validation_history)
         repair_cost = MULTIFILE_REVISION_COST
-        operation_id = await _reserve_ai_credits(user, repair_cost, "Autonomous AI project repair")
+        operation_id = await _reserve_ai_credits(user, repair_cost, "Autonomous AI project repair", project.get("prompt", ""), len(candidate_files))
         repair_prompt = (
             "You are repairing a generated web application. Fix the concrete build/runtime/browser-test failures below. "
             "Preserve the existing framework, architecture, visual design, routes, and working features. "
