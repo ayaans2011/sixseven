@@ -275,45 +275,50 @@ async def create_topup(data: TopupRequest, user: dict = Depends(get_current_user
     return {"order_id": provider_order_id, "amount": float(amount), "credits": credits_milli / 1000, "payment_url": payment_url}
 
 
-@router.get("/topup/{provider_order_id}/status")
-async def topup_status(provider_order_id: str, user: dict = Depends(get_current_user)):
+async def verify_and_credit_topup(provider_order_id: str):
+    """Verify a ZapUPI payment and credit its AI wallet once; shared by status and webhook."""
     db = get_db()
-    topup = await db.ai_credit_topups.find_one({"provider_order_id": provider_order_id, "user_id": user["id"]})
+    topup = await db.ai_credit_topups.find_one({
+        "provider": "zapupi", "provider_order_id": provider_order_id
+    })
     if not topup:
-        raise HTTPException(status_code=404, detail="Top-up not found.")
+        return {"status": "unknown"}
     if topup.get("status") == "credited":
-        return {"status": "success", "credits_added": topup["credits_milli"] / 1000}
-    if not _payments_enabled():
-        raise HTTPException(status_code=503, detail="Payment verification is currently disabled.")
-    provider = await _zap_post("/order-status", {"zap_key": _zap_key(), "order_id": provider_order_id})
-    if str(provider.get("status") or "").strip().lower() != "success":
-        state = str(provider.get("status") or "pending").strip().lower()
+        return {"status": "success", "credits_added": int(topup["credits_milli"]) / 1000}
+
+    provider = await _zap_post("/order-status", {
+        "zap_key": _zap_key(), "order_id": provider_order_id
+    })
+    state = str(provider.get("status") or "").strip().lower()
+    if state != "success":
         if state == "failed":
             await db.ai_credit_topups.update_one(
-                {"_id": topup["_id"], "user_id": user["id"], "status": "pending"},
+                {"_id": topup["_id"], "status": "pending"},
                 {"$set": {"status": "failed", "updated_at": _now()}},
             )
             return {"status": "failed"}
         return {"status": "pending"}
+
     if str(provider.get("order_id") or "").strip() != provider_order_id:
         raise HTTPException(status_code=409, detail="Payment reference mismatch.")
     try:
         amount = round(float(provider.get("amount")), 2)
     except (TypeError, ValueError):
         raise HTTPException(status_code=409, detail="Payment amount could not be verified.")
-    if amount != round(float(topup["amount"]), 2) or str(provider.get("environment") or "").strip().lower() not in {"cashier", "zappay"}:
-        raise HTTPException(status_code=409, detail="Payment amount or live payment environment does not match.")
+    if amount != round(float(topup["amount"]), 2):
+        raise HTTPException(status_code=409, detail="Payment amount does not match the top-up.")
+    if str(provider.get("environment") or "").strip().lower() not in {"cashier", "zappay"}:
+        raise HTTPException(status_code=409, detail="Only verified live payments can receive credits.")
     txn_id = str(provider.get("txn_id") or "").strip()
     if not txn_id or txn_id.upper().startswith("DUMMY"):
         raise HTTPException(status_code=409, detail="The provider did not return a valid transaction reference.")
-    # Credit the wallet and mark the top-up in one MongoDB transaction. This prevents
-    # duplicate callbacks or concurrent status checks from adding the same purchase twice.
-    await ensure_wallet(user["id"])
+
+    await ensure_wallet(topup["user_id"])
     client = get_client()
     async with await client.start_session() as session:
         async with session.start_transaction():
             claimed = await db.ai_credit_topups.find_one_and_update(
-                {"_id": topup["_id"], "user_id": user["id"], "status": "pending"},
+                {"_id": topup["_id"], "status": "pending"},
                 {"$set": {"status": "crediting", "txn_id": txn_id, "verified_at": _now()}},
                 return_document=ReturnDocument.AFTER, session=session,
             )
@@ -325,22 +330,39 @@ async def topup_status(provider_order_id: str, user: dict = Depends(get_current_
                 if duplicate or service_payment_duplicate:
                     raise HTTPException(status_code=409, detail="This payment transaction was already used.")
                 await db.ai_credit_wallets.update_one(
-                    {"user_id": user["id"]},
+                    {"user_id": topup["user_id"]},
                     {"$inc": {"balance_milli": int(topup["credits_milli"])}, "$set": {"updated_at": _now()}},
                     session=session,
                 )
                 await db.ai_credit_ledger.insert_one({
-                    "operation_id": "topup:" + txn_id, "user_id": user["id"],
+                    "operation_id": "topup:" + txn_id, "user_id": topup["user_id"],
                     "delta_milli": int(topup["credits_milli"]), "status": "topup",
                     "description": f"AI credit top-up (₹{topup['amount']:.2f})", "created_at": _now(),
                 }, session=session)
                 await db.ai_credit_topups.update_one(
-                    {"_id": topup["_id"], "user_id": user["id"], "status": "crediting"},
+                    {"_id": topup["_id"], "status": "crediting"},
                     {"$set": {"status": "credited", "credited_at": _now()}}, session=session,
                 )
-    latest = await db.ai_credit_topups.find_one({"_id": topup["_id"], "user_id": user["id"]})
-    return {"status": "success" if latest.get("status") == "credited" else "pending",
-            "credits_added": int(topup["credits_milli"]) / 1000 if latest.get("status") == "credited" else 0}
+
+    latest = await db.ai_credit_topups.find_one({"_id": topup["_id"]})
+    if latest and latest.get("status") == "credited":
+        return {"status": "success", "credits_added": int(topup["credits_milli"]) / 1000}
+    return {"status": "pending", "credits_added": 0}
+
+
+@router.get("/topup/{provider_order_id}/status")
+async def topup_status(provider_order_id: str, user: dict = Depends(get_current_user)):
+    db = get_db()
+    topup = await db.ai_credit_topups.find_one({
+        "provider_order_id": provider_order_id, "user_id": user["id"]
+    })
+    if not topup:
+        raise HTTPException(status_code=404, detail="Top-up not found.")
+    if topup.get("status") == "credited":
+        return {"status": "success", "credits_added": topup["credits_milli"] / 1000}
+    if not _payments_enabled():
+        raise HTTPException(status_code=503, detail="Payment verification is currently disabled.")
+    return await verify_and_credit_topup(provider_order_id)
 
 
 
