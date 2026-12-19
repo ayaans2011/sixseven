@@ -416,9 +416,12 @@ async def admin_ai_overview(user: dict = Depends(get_current_user)):
     metered_previews = [item for item in preview_rows if item.get("estimated_cost_inr") is not None]
     preview_cost = round(sum(float(item.get("estimated_cost_inr", 0) or 0) for item in metered_previews), 4)
     preview_cost_missing = sum(1 for item in preview_rows if item.get("estimated_cost_inr") is None)
-    fixed_monthly_cost = max(0.0, float(os.environ.get("ZEROAXIS_FIXED_MONTHLY_COST_INR", "0") or 0))
+    try:
+        fixed_monthly_cost = max(0.0, float(os.environ.get("ZEROAXIS_FIXED_MONTHLY_COST_INR", "0") or 0))
+    except (TypeError, ValueError):
+        fixed_monthly_cost = 0.0
     known_costs = round(provider_cost + preview_cost, 4)
-    gross_margin_estimate = round(revenue_inr - known_costs, 2) if metered and not preview_cost_missing else None
+    gross_margin_estimate = round(revenue_inr - known_costs, 2) if (metered or metered_previews) and not preview_cost_missing else None
     outstanding_credits = sum(max(0, int(item.get("balance_milli", 0) or 0)) for item in wallets)
     outstanding_credit_face_value = round((outstanding_credits / 1000) / TOKEN_EQUIVALENTS_PER_RUPEE, 2)
     project_rows = []
@@ -452,7 +455,7 @@ async def admin_ai_overview(user: dict = Depends(get_current_user)):
             "outstanding_customer_credits": round(outstanding_credits / 1000, 3),
             "outstanding_credit_face_value_estimate_inr": outstanding_credit_face_value,
             "gross_margin_estimate_inr": gross_margin_estimate,
-            "profit_status": "partial_estimate_excludes_unconfigured_or_unmetered_costs" if metered else "unavailable_until_usage_is_recorded",
+            "profit_status": "partial_estimate_excludes_unconfigured_or_unmetered_costs" if (metered or metered_previews) else "unavailable_until_usage_is_recorded",
         },
         "usage": {
             "recorded_operations": len(usage_rows),
