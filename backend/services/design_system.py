@@ -146,6 +146,12 @@ def build_design_brief(prompt: str) -> dict[str, Any] | None:
         ],
         "component_rules": [
             "Define reusable design tokens for colors, typography, spacing, radii, shadows and container widths; apply them consistently across every page.",
+            "BUTTON SIZE SYSTEM: Define shared button variants (primary, secondary, tertiary, destructive, icon-only) and sizes (sm, md, lg) using reusable CSS classes or components; never style each button independently.",
+            "Use these practical control dimensions: small buttons 36px minimum height with 12px horizontal padding; default buttons 44px minimum height with 16–20px horizontal padding; large/hero buttons 48–52px minimum height with 20–24px horizontal padding. On touch-first mobile layouts, make primary interactive controls at least 44–48px tall.",
+            "Keep button labels vertically centered, single-line where practical, with 14–16px medium/semibold text, consistent icon gaps, and balanced padding. Avoid oversized buttons, tiny buttons, excessive pill shapes, inconsistent heights, and buttons stretched to full width unless the layout calls for it.",
+            "Inputs, selects and textareas must share a consistent 44–48px control height, border, radius, typography and focus treatment; align them precisely with adjacent buttons.",
+            "Establish a restrained spacing rhythm and consistent alignment: use shared container widths, section spacing, grid gaps and card padding rather than arbitrary per-element values.",
+            "Use a deliberate typography scale and line-height; avoid too many font weights, oversized body text, cramped headings or inconsistent text alignment.",
             "Establish a strong type scale with expressive headings, readable body copy, controlled line lengths and clear metadata.",
             "Use reusable components with consistent variants for buttons, inputs, navigation, cards, dialogs, badges and feedback states.",
             "Use one primary accent color and a limited supporting palette; reserve the accent for meaningful actions and emphasis.",
