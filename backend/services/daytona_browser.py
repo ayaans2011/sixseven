@@ -125,7 +125,7 @@ async def main():
                 dimensions = await page.evaluate("() => ({ viewport: window.innerWidth, document: document.documentElement.scrollWidth, horizontal_overflow: document.documentElement.scrollWidth > window.innerWidth + 2, body_height: document.body.scrollHeight })")
                 report["viewport_results"].append(dimensions)
             # Deterministic visual design audit: inspect rendered control geometry and hierarchy.
-            visual_audit = await page.evaluate("""() => {
+            visual_audit = await page.evaluate(r'''() => {
                 const visible = (el) => {
                     const r = el.getBoundingClientRect();
                     const s = getComputedStyle(el);
@@ -154,7 +154,7 @@ async def main():
                 if (spread(fieldHeights) > 14) score -= 8;
                 if (h1Count !== 1) score -= 8;
                 return {score: Math.max(0, score), controls_checked: controls.length, buttons_checked: buttons.length, fields_checked: fields.length, findings};
-            }""")
+            }''')
             report["visual_audit"] = visual_audit
             report["status"] = "passed" if response and response.status < 400 and not report["page_errors"] and not any(item.get("horizontal_overflow") for item in report["viewport_results"]) and visual_audit["score"] >= 70 else "failed"
         await context.close()
