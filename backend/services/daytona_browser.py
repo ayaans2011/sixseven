@@ -122,12 +122,7 @@ async def main():
             for viewport in ({"width": 390, "height": 844}, {"width": 1280, "height": 800}):
                 await page.set_viewport_size(viewport)
                 await page.wait_for_timeout(200)
-                dimensions = await page.evaluate("""() => ({
-                    viewport: window.innerWidth,
-                    document: document.documentElement.scrollWidth,
-                    horizontal_overflow: document.documentElement.scrollWidth > window.innerWidth + 2,
-                    body_height: document.body.scrollHeight
-                })""")
+                dimensions = await page.evaluate("() => ({ viewport: window.innerWidth, document: document.documentElement.scrollWidth, horizontal_overflow: document.documentElement.scrollWidth > window.innerWidth + 2, body_height: document.body.scrollHeight })")
                 report["viewport_results"].append(dimensions)
             report["status"] = "passed" if response and response.status < 400 and not report["page_errors"] and not any(item.get("horizontal_overflow") for item in report["viewport_results"]) else "failed"
         await context.close()
