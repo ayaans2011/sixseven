@@ -53,13 +53,13 @@ async def run_autonomous_repair_worker():
                           "updated_at": _now().isoformat()}},
             )
             result = await _execute_autonomous_repair(
-                job["project_id"], job.get("user_snapshot") or {"id": job["user_id"]}
+                job["project_id"], job.get("user_snapshot") or {"id": job["user_id"]}, job_id=job_id
             )
             status = result.get("status", "needs_manual_review")
             await db.ai_autonomous_repair_jobs.update_one(
                 {"_id": job_id, "status": "running"},
-                {"$set": {"status": "completed" if status == "passed" else "needs_manual_review",
-                          "stage": "completed" if status == "passed" else "manual_review",
+                {"$set": {"status": "completed" if status == "passed" else ("cancelled" if status == "cancelled" else "needs_manual_review"),
+                          "stage": "completed" if status == "passed" else ("cancelled" if status == "cancelled" else "manual_review"),
                           "message": "Autonomous repair passed validation." if status == "passed" else result.get("message", "Manual review is required."),
                           "repair_attempts": result.get("repair_attempts", 0),
                           "validation_history": result.get("validation_history", []),
