@@ -383,9 +383,13 @@ def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bo
                     "and avoid optional documentation or decorative assets. Include the required entry file."
                 )
                 continue
+            # Provider throttling is actionable to the caller and must not be
+            # converted into a generic invalid-manifest error after the loop.
+            if exc.status_code == 429:
+                raise
             if plan_attempt == 0 and _is_retryable_generation_error(exc):
                 continue
-            break
+            raise
         for key in usage:
             usage[key] += int(manifest_usage.get(key, 0) or 0)
         try:
