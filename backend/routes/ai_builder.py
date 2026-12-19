@@ -1045,7 +1045,7 @@ async def get_agent_project_diagnostics(project_id: str, user: dict = Depends(ge
 MAX_AUTONOMOUS_REPAIR_ATTEMPTS = 3
 
 
-async def _execute_autonomous_repair(project_id: str, user: dict):
+async def _execute_autonomous_repair(project_id: str, user: dict, job_id: Optional[str] = None):
     """Build, browser-test, and apply up to three AI repair attempts in an isolated preview."""
     try:
         oid = ObjectId(project_id)
@@ -1083,15 +1083,40 @@ async def _execute_autonomous_repair(project_id: str, user: dict):
         "status": "running", "repair_attempts": 0, "created_at": created_at,
     })
 
+    async def update_job(stage: str, message: str, **extra):
+        if job_id:
+            await db.ai_autonomous_repair_jobs.update_one(
+                {"_id": job_id, "status": "running"},
+                {"$set": {"stage": stage, "message": message,
+                          "updated_at": datetime.now(timezone.utc).isoformat(), **extra}},
+            )
+
+    async def cancellation_requested() -> bool:
+        if not job_id:
+            return False
+        job = await db.ai_autonomous_repair_jobs.find_one(
+            {"_id": job_id, "user_id": user["id"]}, {"cancel_requested": 1}
+        )
+        return bool(job and job.get("cancel_requested"))
+
     previous_sandbox_id = project.get("preview_sandbox_id")
     last_error = ""
     validation_history = []
     for validation_number in range(MAX_AUTONOMOUS_REPAIR_ATTEMPTS + 1):
+        if await cancellation_requested():
+            return {"project_id": project_id, "status": "cancelled", "files_saved": False,
+                    "message": "Repair cancelled at a safe checkpoint. Original files were preserved.",
+                    "repair_attempts": validation_number, "validation_history": validation_history}
+        await update_job("building", f"Building candidate files (validation {validation_number + 1}).",
+                         repair_attempts=validation_number, validation_history=validation_history)
         try:
             preview = await asyncio.to_thread(
                 create_daytona_preview, candidate_files, str(oid), previous_sandbox_id
             )
             previous_sandbox_id = preview.get("sandbox_id")
+            if await cancellation_requested():
+                return {"project_id": project_id, "status": "cancelled", "files_saved": False, "message": "Repair cancelled after build. Original files were preserved.", "repair_attempts": validation_number, "validation_history": validation_history}
+            await update_job("browser_testing", f"Running browser and responsive checks (validation {validation_number + 1}).", repair_attempts=validation_number)
             browser = await asyncio.to_thread(run_daytona_browser_tests, previous_sandbox_id)
             validation_history.append({
                 "validation": validation_number + 1,
@@ -1145,6 +1170,9 @@ async def _execute_autonomous_repair(project_id: str, user: dict):
         if validation_number >= MAX_AUTONOMOUS_REPAIR_ATTEMPTS:
             break
 
+        if await cancellation_requested():
+            return {"project_id": project_id, "status": "cancelled", "files_saved": False, "message": "Repair cancelled before the next AI repair. Original files were preserved.", "repair_attempts": validation_number, "validation_history": validation_history}
+        await update_job("ai_repair", f"AI is preparing repair attempt {validation_number + 1} of {MAX_AUTONOMOUS_REPAIR_ATTEMPTS}.", repair_attempts=validation_number, validation_history=validation_history)
         repair_cost = MULTIFILE_REVISION_COST
         operation_id = await _reserve_ai_credits(user, repair_cost, "Autonomous AI project repair")
         repair_prompt = (
@@ -1170,6 +1198,8 @@ async def _execute_autonomous_repair(project_id: str, user: dict):
             candidate_files = validate_project_files(
                 json.dumps({"files": repaired_files}, ensure_ascii=False)
             )
+            if await cancellation_requested():
+                return {"project_id": project_id, "status": "cancelled", "files_saved": False, "message": "Repair cancelled after the AI response. Original files were preserved.", "repair_attempts": validation_number + 1, "validation_history": validation_history}
             await db.ai_autonomous_repair_runs.update_one(
                 {"_id": run_id},
                 {"$set": {"repair_attempts": validation_number + 1,
