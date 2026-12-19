@@ -362,9 +362,30 @@ def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bo
         # Give the first planning call enough room for a useful manifest, then
         # escalate to the configured project budget if the provider truncates it.
         manifest_budget = min(budget, 4096) if plan_attempt == 0 else budget
-        manifest_raw, manifest_usage, provider, model = _request_project_json(
-            manifest_prompt + retry_instruction, manifest_budget, return_usage=True
-        )
+        try:
+            manifest_raw, manifest_usage, provider, model = _request_project_json(
+                manifest_prompt + retry_instruction, manifest_budget, return_usage=True
+            )
+        except HTTPException as exc:
+            last_plan_error = exc
+            error_code = _generation_error_code(exc.status_code, exc.detail)
+            logger.warning(
+                "Agent generation manifest request failed: attempt=%s output_budget=%s error_code=%s status=%s",
+                plan_attempt + 1, manifest_budget, error_code, exc.status_code,
+            )
+            # A manifest is small, but some providers can still truncate it.
+            # Retry once with the escalated budget and a deliberately compact
+            # file list. Never retry rate limits, auth failures, or timeouts.
+            if plan_attempt == 0 and error_code in {"output_limit_reached", "invalid_or_truncated_output"}:
+                manifest_prompt += (
+                    "\\n\\nCOMPACT MANIFEST RECOVERY: Return a concise JSON object only. "
+                    "List at most 20 essential text files, use very short purpose descriptions, "
+                    "and avoid optional documentation or decorative assets. Include the required entry file."
+                )
+                continue
+            if plan_attempt == 0 and _is_retryable_generation_error(exc):
+                continue
+            break
         for key in usage:
             usage[key] += int(manifest_usage.get(key, 0) or 0)
         try:
