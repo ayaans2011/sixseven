@@ -324,11 +324,12 @@ def _request_project_json(prompt: str, max_output_tokens: int | None = None, ret
         raise HTTPException(status_code=502, detail="The AI provider returned an unreadable response.") from exc
 
 
-def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bool = False):
-    """Generate a project in bounded per-file calls to avoid whole-project response truncation."""
+def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bool = False, existing_files=None, on_file_complete=None):
+    """Generate a project in bounded file tasks, optionally resuming from durable checkpoints."""
     budget = max(2048, min(int(max_output_tokens or get_max_output_tokens()), 16000))
     manifest_prompt = (
         "Plan the requested project. Return ONLY JSON shaped as {\"files\":{\"relative/path.ext\":\"one-sentence purpose\"}}. "
+        "DECOMPOSITION RULE: Do not put an entire large website or application into one giant page or source file. Split substantial pages into small reusable components/modules and separate HTML, CSS, and JavaScript where appropriate. Keep each generated file focused and reasonably small; prefer more small files over one very large file, within the 20-file limit. "
         "List the smallest complete set of TEXT SOURCE files, include a recognised entry file, and keep it to at most 20 files. Never create raster/binary assets. Do not list binary/raster images or fonts (.png, .jpg, .jpeg, .webp, .gif, .bmp, .ico, .woff, .woff2, .ttf, .otf). Use inline SVG, standalone .svg source files, or CSS for visuals instead. "
         "No markdown or explanations.\n\nUSER REQUIREMENTS:\n" + str(prompt)[:MAX_PROJECT_CHARS]
     )
@@ -394,8 +395,10 @@ def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bo
             status_code=502,
             detail="The AI could not produce a valid project file plan after two attempts. Try a shorter, simpler project description.",
         ) from last_plan_error
-    files = {}
+    files = dict(existing_files or {})
     for path, purpose in planned.items():
+        if path in files:
+            continue
         if not isinstance(path, str) or not isinstance(purpose, str):
             raise HTTPException(status_code=502, detail="The AI returned an invalid project file plan.")
         escaped_path = json.dumps(path)
@@ -427,6 +430,8 @@ def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bo
                 if not isinstance(returned, dict) or set(returned) != {path} or not isinstance(returned[path], str):
                     raise HTTPException(status_code=502, detail="The AI returned an invalid response for " + path + ".")
                 files[path] = returned[path]
+                if on_file_complete:
+                    on_file_complete(path, returned[path], dict(files))
                 provider, model = file_provider, file_model
                 last_error = None
                 break
@@ -434,6 +439,9 @@ def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bo
                 last_error = exc
                 error_code = _generation_error_code(exc.status_code, exc.detail)
                 logger.warning("Agent generation file failed: provider=%s model=%s file=%s attempt=%s output_budget=%s error_code=%s status=%s", file_provider, file_model, path, attempt + 1, file_budget, error_code, exc.status_code)
+                if attempt == 0 and error_code == "output_limit_reached":
+                    file_prompt += "\n\nCOMPACT RECOVERY: The previous response hit the model output ceiling. Recreate this same file as a compact, complete implementation. Reduce repeated markup, use concise reusable structures, omit decorative extras, and do not omit required behavior or imports."
+                    continue
                 if not _is_retryable_generation_error(exc) or attempt == 1:
                     raise
         if last_error:
