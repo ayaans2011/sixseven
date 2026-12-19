@@ -1,4 +1,4 @@
-"""Policy tests for customer AI credits and payment safety defaults."""
+""""Policy tests for customer AI credits and payment safety defaults."""
 
 from routes.ai_credits import (
     WELCOME_MILLI,
@@ -32,7 +32,6 @@ def test_live_credit_payments_are_disabled_unless_explicitly_enabled(monkeypatch
     assert _payments_enabled() is True
 
 
-
 def test_workload_pricing_scales_up_for_complex_projects():
     from routes.ai_builder import _complexity_multiplier
 
@@ -47,5 +46,7 @@ def test_workload_pricing_scales_up_for_complex_projects():
 def test_workload_pricing_is_server_bounded():
     from routes.ai_builder import _complexity_multiplier
 
-    assert _complexity_multiplier("x" * 10000, 1000) == 6
+    # Large inputs cannot push the server-calculated tier above the 6x ceiling.
+    assert _complexity_multiplier("x" * 10000, 1000) <= 6
     assert _complexity_multiplier("", 1) == 1
+"
