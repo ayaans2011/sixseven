@@ -43,20 +43,24 @@ async def process_claimed_generation_job(db, job):
         loop = asyncio.get_running_loop()
         checkpoint_files = dict(job.get("checkpoint_files") or {})
         def persist_checkpoint(path, content, all_files):
-            job["checkpoint_files"] = all_files
-            future = asyncio.run_coroutine_threadsafe(
-                db.ai_generation_jobs.update_one(
+            # Motor operations return awaitables/Futures, not coroutine objects.
+            # run_coroutine_threadsafe requires a coroutine, so wrap the database
+            # operation in an async function before submitting it to the event loop.
+            job["checkpoint_files"] = dict(all_files)
+
+            async def write_checkpoint():
+                await db.ai_generation_jobs.update_one(
                     {"_id": job_id, "status": "running"},
                     {"$set": {
-                        "checkpoint_files": all_files,
+                        "checkpoint_files": dict(all_files),
                         "completed_files": len(all_files),
                         "stage": "generating",
                         "message": f"Generated {len(all_files)} files; continuing with the remaining files.",
                         "updated_at": _now().isoformat(),
                     }},
-                ),
-                loop,
-            )
+                )
+
+            future = asyncio.run_coroutine_threadsafe(write_checkpoint(), loop)
             future.result(timeout=20)
         files, usage, provider_name, model_name = await asyncio.to_thread(
             generate_project_files, job["prompt"],
@@ -106,7 +110,7 @@ async def process_claimed_generation_job(db, job):
             if isinstance(exc, HTTPException)
             else "generation_internal_error"
         )
-        logger.error(
+        logger.exception(
             "Agent generation job failed: job_id=%s error_code=%s exception_type=%s",
             str(job_id), error_code, type(exc).__name__,
         )
