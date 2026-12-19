@@ -3,7 +3,7 @@ import json
 import pytest
 from fastapi import HTTPException
 
-from services.agent_planner import validate_agent_plan
+from services.agent_planner import create_agent_plan, validate_agent_plan
 
 
 def test_validate_agent_plan_accepts_structured_plan():
@@ -45,3 +45,43 @@ def test_validate_agent_plan_accepts_json_fence():
     }
     result = validate_agent_plan("```json\n" + json.dumps(payload) + "\n```")
     assert len(result["steps"]) == 1
+
+
+
+def test_create_agent_plan_uses_openrouter_when_aicredits_budget_is_exhausted(monkeypatch):
+    monkeypatch.setenv("AI_PROVIDER", "aicredits")
+    monkeypatch.setenv("AICREDITS_API_KEY", "primary-test-key")
+    monkeypatch.setenv("AICREDITS_MODEL", "qwen/qwen3-coder")
+    monkeypatch.setenv("AI_ALLOW_OPENROUTER_FALLBACK", "true")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "fallback-test-key")
+    calls = []
+
+    class FakeResponse:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    plan = {
+        "summary": "Build a test site.",
+        "assumptions": [],
+        "steps": [{"title": "Build", "description": "Create the site", "files": ["index.html"], "validation": "Check it"}],
+        "risks": [],
+    }
+
+    def fake_post(url, **kwargs):
+        calls.append((url, kwargs))
+        if len(calls) == 1:
+            return FakeResponse(402, {"error": "budget exhausted"})
+        return FakeResponse(200, {"choices": [{"message": {"content": json.dumps(plan)}}]})
+
+    monkeypatch.setattr("services.agent_planner.requests.post", fake_post)
+    result = create_agent_plan("Build a test site")
+
+    assert result["summary"] == plan["summary"]
+    assert len(calls) == 2
+    assert calls[1][0] == "https://openrouter.ai/api/v1/chat/completions"
+    assert calls[1][1]["headers"]["Authorization"] == "Bearer fallback-test-key"
+    assert calls[1][1]["json"]["model"] == "openrouter/free"
