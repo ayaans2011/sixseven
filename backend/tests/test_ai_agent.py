@@ -85,6 +85,33 @@ def test_generate_project_files_retries_invalid_provider_output(monkeypatch):
 
 
 
+
+def test_generate_project_files_prompts_for_small_modular_files(monkeypatch):
+    import services.ai_agent as ai_agent
+
+    prompts = []
+    responses = iter([
+        ('{"files":{"index.html":"entry shell","src/App.tsx":"application entry","src/components/Hero.tsx":"hero section","src/components/Footer.tsx":"footer section"}}', {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}, "openrouter-fallback", "openrouter/free"),
+        ('{"files":{"index.html":"<div id=\\"root\\"></div>"}}', {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}, "openrouter-fallback", "openrouter/free"),
+        ('{"files":{"src/App.tsx":"export default function App(){return <main><Hero/><Footer/></main>}"}}', {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}, "openrouter-fallback", "openrouter/free"),
+        ('{"files":{"src/components/Hero.tsx":"export function Hero(){return <section>Hero</section>}"}}', {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}, "openrouter-fallback", "openrouter/free"),
+        ('{"files":{"src/components/Footer.tsx":"export function Footer(){return <footer>Footer</footer>}"}}', {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}, "openrouter-fallback", "openrouter/free"),
+    ])
+
+    def fake_request(prompt, *args, **kwargs):
+        prompts.append(prompt)
+        return next(responses)
+
+    monkeypatch.setattr(ai_agent, "_request_project_json", fake_request)
+    ai_agent.generate_project_files("Create a multi-section React website")
+
+    manifest_prompt = prompts[0]
+    app_prompt = prompts[2]
+    assert "NEVER put the entire interface into one App.jsx/App.tsx file" in manifest_prompt
+    assert "no planned source file should need more than about 1,500 output tokens" in manifest_prompt
+    assert "about 120 lines maximum" in app_prompt
+    assert "Never place the whole website in App.jsx/App.tsx" in app_prompt
+
 def test_request_project_json_includes_design_brief_for_website(monkeypatch):
     from types import SimpleNamespace
     import services.ai_agent as ai_agent
