@@ -873,6 +873,7 @@ async def plan_agent_project(data: AgentPlanIn, user: dict = Depends(get_current
     operation_id = await _reserve_ai_credits(user, AI_PLAN_COST, "AI project planning")
     job = {
         "user_id": user["id"],
+        "user_email": user.get("email"),
         "prompt": prompt,
         "status": "queued",
         "stage": "queued",
