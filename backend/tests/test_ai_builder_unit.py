@@ -3,7 +3,7 @@ import asyncio
 import pytest
 from fastapi import HTTPException
 
-from routes.ai_builder import AgentRepairIn, GenerateWebsiteIn, ReviseWebsiteIn, UpdateWebsiteIn, MAX_AUTONOMOUS_REPAIR_ATTEMPTS, _extract_html, _generate_html, repair_agent_project, autonomously_repair_agent_project
+from routes.ai_builder import AgentRepairIn, GenerateWebsiteIn, ReviseWebsiteIn, UpdateWebsiteIn, MAX_AUTONOMOUS_REPAIR_ATTEMPTS, _extract_html, _generate_html, _multi_file_generation_credit_cost, repair_agent_project, autonomously_repair_agent_project
 
 
 def test_extract_html_accepts_complete_document():
@@ -227,3 +227,12 @@ def test_autonomous_repair_endpoint_is_registered():
     assert len(matching) == 1
     assert "POST" in matching[0].methods
     assert autonomously_repair_agent_project is matching[0].endpoint
+
+
+
+def test_initial_multi_file_generation_refund_amount_matches_complexity_reservation():
+    # The worker refunds this persisted amount if a queued generation fails.
+    # It must include the same workload multiplier charged by _reserve_ai_credits.
+    assert _multi_file_generation_credit_cost("Create a simple one-page brochure website") == 12_000
+    assert _multi_file_generation_credit_cost("Build a fullstack dashboard with authentication and database") == 72_000
+    assert _multi_file_generation_credit_cost("Build a fullstack dashboard with authentication and database", is_admin=True) == 0
