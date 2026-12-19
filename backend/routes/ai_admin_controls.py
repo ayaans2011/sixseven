@@ -13,7 +13,7 @@ import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from database import get_db
+from database import get_client, get_db
 from security import get_current_user, audit_log
 
 router = APIRouter(prefix="/api/ai/admin", tags=["ai-admin"])
@@ -116,15 +116,18 @@ async def adjust_ai_wallet(data: WalletAdjustment, user: dict = Depends(get_curr
     await db.ai_credit_wallets.update_one(
         {"user_id": data.customer_id}, {"$setOnInsert": {"user_id": data.customer_id, "balance_milli": 0,
          "created_at": _now()}, "$set": {"updated_at": _now()}}, upsert=True)
-    changed = await db.ai_credit_wallets.update_one(
-        {"user_id": data.customer_id, **({"balance_milli": {"$gte": milli}} if delta < 0 else {})},
-        {"$inc": {"balance_milli": delta}, "$set": {"updated_at": _now()}})
-    if not changed.modified_count:
-        raise HTTPException(status_code=409, detail="Insufficient wallet balance for this deduction.")
-    await db.ai_credit_ledger.insert_one({"operation_id": operation_id, "user_id": data.customer_id,
-        "delta_milli": delta, "status": "admin_adjustment", "description": data.reason,
-        "reference": data.reference, "admin_id": user["id"], "admin_email": user.get("email"),
-        "created_at": _now()})
+    client = get_client()
+    async with await client.start_session() as session:
+        async with session.start_transaction():
+            changed = await db.ai_credit_wallets.update_one(
+                {"user_id": data.customer_id, **({"balance_milli": {"$gte": milli}} if delta < 0 else {})},
+                {"$inc": {"balance_milli": delta}, "$set": {"updated_at": _now()}}, session=session)
+            if not changed.modified_count:
+                raise HTTPException(status_code=409, detail="Insufficient wallet balance for this deduction.")
+            await db.ai_credit_ledger.insert_one({"operation_id": operation_id, "user_id": data.customer_id,
+                "delta_milli": delta, "status": "admin_adjustment", "description": data.reason,
+                "reference": data.reference, "admin_id": user["id"], "admin_email": user.get("email"),
+                "created_at": _now()}, session=session)
     await audit_log("ai_credit_wallet_adjusted", user["id"], user.get("email"),
                     "ai_credit_wallet", data.customer_id)
     wallet = await db.ai_credit_wallets.find_one({"user_id": data.customer_id})
