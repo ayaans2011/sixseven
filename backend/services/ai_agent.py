@@ -338,7 +338,7 @@ def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bo
     budget = max(2048, min(int(max_output_tokens or get_max_output_tokens()), 16000))
     manifest_prompt = (
         "Plan the requested project. Return ONLY JSON shaped as {\"files\":{\"relative/path.ext\":\"one-sentence purpose\"}}. "
-        "DECOMPOSITION RULE: Do not put an entire large website or application into one giant page or source file. Split substantial pages into small reusable components/modules and separate HTML, CSS, and JavaScript where appropriate. Keep each generated file focused and reasonably small; prefer more small files over one very large file, within the 20-file limit. "
+        "STRICT WEB DECOMPOSITION RULE: For every multi-section website, NEVER generate the whole website in a single index.html or other single file. Always split it into at least index.html (small semantic shell), styles.css (all styling), and app.js (interactions). For substantial sites, also split page sections or reusable UI into separate source files where appropriate. Keep each file focused and compact, targeting no more than about 3,000 output tokens per file so free-tier backup models can complete it. The index.html must link the stylesheet and script rather than embedding them. "
         "List the smallest complete set of TEXT SOURCE files, include a recognised entry file, and keep it to at most 20 files. Never create raster/binary assets. Do not list binary/raster images or fonts (.png, .jpg, .jpeg, .webp, .gif, .bmp, .ico, .woff, .woff2, .ttf, .otf). Use inline SVG, standalone .svg source files, or CSS for visuals instead. "
         "No markdown or explanations.\n\nUSER REQUIREMENTS:\n" + str(prompt)[:MAX_PROJECT_CHARS]
     )
@@ -440,7 +440,7 @@ def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bo
         file_prompt = (
             "Generate exactly ONE complete source file. Return ONLY JSON shaped as "
             + "{\"files\":{" + escaped_path + ":\"complete file contents\"}}. "
-            + "No other files, placeholders, markdown, or explanations. This file must be UTF-8 text source, never binary image/font data. If this file is a visual asset, provide valid SVG text only.\n\n"
+            + "No other files, placeholders, markdown, or explanations. This file must be UTF-8 text source, never binary image/font data. If this file is a visual asset, provide valid SVG text only. Keep this individual file compact (target under 3,000 output tokens); do not duplicate content belonging in other planned files.\n\n"
             + "USER REQUIREMENTS:\n" + str(prompt)[:12000]
             + "\n\nFILE: " + path + "\nPURPOSE: " + purpose
             + "\nPROJECT PLAN:\n" + json.dumps(planned, ensure_ascii=False)
