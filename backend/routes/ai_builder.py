@@ -511,6 +511,49 @@ async def generate_agent_project(data: AgentGenerateIn, user: dict = Depends(get
     return {"job_id": str(result.inserted_id), "status": "queued", "remaining_today": None, "credit_balance": balance}
 
 
+@router.post("/agent/generate/{job_id}/retry", status_code=202)
+async def retry_agent_generation_job(job_id: str, user: dict = Depends(get_current_user)):
+    """Requeue a failed generation using its completed file checkpoints."""
+    try:
+        oid = ObjectId(job_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail="Generation job not found.")
+    db = get_db()
+    job = await db.ai_generation_jobs.find_one({"_id": oid, "user_id": user["id"]})
+    if not job:
+        raise HTTPException(status_code=404, detail="Generation job not found.")
+    if job.get("status") != "failed":
+        raise HTTPException(status_code=409, detail="Only failed generation jobs can be retried.")
+    checkpoint_files = job.get("checkpoint_files") or {}
+    if not checkpoint_files:
+        raise HTTPException(status_code=409, detail="This job has no completed file checkpoints. Start a new generation instead.")
+    operation_id = await _reserve_ai_credits(
+        user, MULTIFILE_GENERATION_COST, "Resume multi-file website generation",
+        job.get("prompt", ""), len(checkpoint_files),
+    )
+    now = datetime.now(timezone.utc)
+    result = await db.ai_generation_jobs.update_one(
+        {"_id": oid, "user_id": user["id"], "status": "failed"},
+        {"$set": {
+            "status": "queued", "stage": "queued",
+            "message": f"Resuming generation from {len(checkpoint_files)} completed files.",
+            "error_code": None, "credit_operation_id": operation_id,
+            "credit_cost_milli": MULTIFILE_GENERATION_COST * _complexity_multiplier(
+                job.get("prompt", ""), len(checkpoint_files)
+            ) if not _is_admin_user(user) else 0,
+            "updated_at": now.isoformat(),
+        }},
+    )
+    if not result.modified_count:
+        await _refund_ai_credits(user, MULTIFILE_GENERATION_COST, operation_id, "Generation retry was not queued")
+        raise HTTPException(status_code=409, detail="This generation job changed. Refresh and try again.")
+    balance = None if _is_admin_user(user) else round((await get_balance_milli(user["id"])) / 1000, 3)
+    return {
+        "job_id": job_id, "status": "queued",
+        "completed_files": len(checkpoint_files), "credit_balance": balance,
+    }
+
+
 @router.get("/agent/generate/{job_id}")
 async def get_agent_generation_job(job_id: str, user: dict = Depends(get_current_user)):
     """Return only the authenticated owner's generation job and completed project."""
@@ -530,6 +573,8 @@ async def get_agent_generation_job(job_id: str, user: dict = Depends(get_current
     }
     if job.get("error_code"):
         response["error_code"] = job["error_code"]
+    response["completed_files"] = len(job.get("checkpoint_files") or {})
+    response["can_retry"] = job.get("status") == "failed" and bool(job.get("checkpoint_files"))
     if job.get("status") == "completed" and job.get("project_id"):
         project = await db.ai_projects.find_one({
             "_id": job["project_id"], "user_id": user["id"], "project_type": "multi_file",

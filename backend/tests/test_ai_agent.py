@@ -489,3 +489,65 @@ def test_request_project_json_detects_openai_compatible_length_finish_reason(mon
         ai_agent._request_project_json("Create a project.", max_output_tokens=2048)
     assert exc.value.status_code == 502
     assert "output limit" in exc.value.detail
+
+
+
+def test_output_limit_uses_compact_recovery_attempt(monkeypatch):
+    import services.ai_agent as ai_agent
+
+    usage = {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
+    calls = []
+
+    def fake_request(prompt, max_output_tokens=None, return_usage=False):
+        calls.append((prompt, max_output_tokens))
+        if len(calls) == 1:
+            return ('{"files":{"index.html":"home page"}}', usage, "mock", "test-model")
+        if len(calls) == 2:
+            raise HTTPException(
+                status_code=502,
+                detail="The AI response reached its output limit before the project was complete.",
+            )
+        if "COMPACT RECOVERY" in prompt:
+            return ('{"files":{"index.html":"<html><body>Compact complete</body></html>"}}', usage, "mock", "test-model")
+        raise AssertionError("compact recovery instruction missing")
+
+    monkeypatch.setattr(ai_agent, "_request_project_json", fake_request)
+    files = ai_agent.generate_project_files("Create a website.", max_output_tokens=8192)
+    assert "Compact complete" in files["index.html"]
+    # One manifest request, one initial file request, then one compact recovery.
+    assert len(calls) == 3
+    assert "COMPACT RECOVERY" in calls[2][0]
+
+
+def test_generate_project_files_persists_each_completed_file(monkeypatch):
+    import services.ai_agent as ai_agent
+
+    usage = {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
+    responses = iter([
+        ('{"files":{"index.html":"home","about.html":"about"}}', usage, "mock", "test-model"),
+        ('{"files":{"index.html":"<html><body>Home</body></html>"}}', usage, "mock", "test-model"),
+        ('{"files":{"about.html":"<html><body>About</body></html>"}}', usage, "mock", "test-model"),
+    ])
+    checkpoints = []
+    monkeypatch.setattr(ai_agent, "_request_project_json", lambda *_args, **_kwargs: next(responses))
+    files = ai_agent.generate_project_files(
+        "Create a small website.", on_file_complete=lambda path, content, all_files: checkpoints.append(dict(all_files))
+    )
+    assert set(files) == {"index.html", "about.html"}
+    assert [len(item) for item in checkpoints] == [1, 2]
+
+
+def test_generate_project_files_skips_checkpointed_files(monkeypatch):
+    import services.ai_agent as ai_agent
+
+    usage = {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
+    calls = []
+    def fake_request(prompt, *args, **kwargs):
+        calls.append(prompt)
+        return ('{"files":{"index.html":"home"}}', usage, "mock", "test-model")
+    monkeypatch.setattr(ai_agent, "_request_project_json", fake_request)
+    files = ai_agent.generate_project_files(
+        "Create a website.", existing_files={"index.html": "<html><body>Saved checkpoint</body></html>"}
+    )
+    assert "Saved checkpoint" in files["index.html"]
+    assert len(calls) == 1
