@@ -376,19 +376,20 @@ def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bo
             # A manifest is small, but some providers can still truncate it.
             # Retry once with the escalated budget and a deliberately compact
             # file list. Never retry rate limits, auth failures, or timeouts.
-            if plan_attempt == 0 and error_code in {"output_limit_reached", "invalid_or_truncated_output"}:
-                manifest_prompt += (
-                    "\\n\\nCOMPACT MANIFEST RECOVERY: Return a concise JSON object only. "
-                    "List at most 20 essential text files, use very short purpose descriptions, "
-                    "and avoid optional documentation or decorative assets. Include the required entry file."
-                )
-                continue
-            # Provider throttling is actionable to the caller and must not be
-            # converted into a generic invalid-manifest error after the loop.
+            # Provider throttling and other non-retryable errors must remain
+            # actionable. Output-limit failures get exactly one compact retry;
+            # if that also fails, fall through to the bounded two-attempt error.
             if exc.status_code == 429:
                 raise
-            if plan_attempt == 0 and _is_retryable_generation_error(exc):
-                continue
+            if error_code in {"output_limit_reached", "invalid_or_truncated_output"}:
+                if plan_attempt == 0:
+                    manifest_prompt += (
+                        "\\n\\nCOMPACT MANIFEST RECOVERY: Return a concise JSON object only. "
+                        "List at most 20 essential text files, use very short purpose descriptions, "
+                        "and avoid optional documentation or decorative assets. Include the required entry file."
+                    )
+                    continue
+                break
             raise
         for key in usage:
             usage[key] += int(manifest_usage.get(key, 0) or 0)
