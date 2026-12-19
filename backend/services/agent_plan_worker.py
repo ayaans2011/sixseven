@@ -58,7 +58,7 @@ async def process_claimed_plan_job(db, job):
         status_code = getattr(exc, "status_code", None)
         error_code = "planning_timeout" if status_code == 504 else "planning_provider_error"
         message = str(detail)[:420]
-        logger.warning(
+        logger.exception(
             "AI planning job failed: job_id=%s error_code=%s exception_type=%s",
             str(job_id), error_code, type(exc).__name__,
         )
