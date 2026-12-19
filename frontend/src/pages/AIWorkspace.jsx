@@ -389,6 +389,9 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
             } else if (browserResult?.status === "passed") {
               updateAgentStep("Running browser checks", "complete", "Browser smoke tests passed.");
               updateAgentStep("Repairing detected issues", "skipped", "No repair was needed.");
+            } else {
+              updateAgentStep("Running browser checks", "warning", "Browser checks could not be completed. Review the report and run them manually when available.");
+              updateAgentStep("Repairing detected issues", "skipped", "Repair was not started without a browser-test report.");
             }
           } else {
             updateAgentStep("Running isolated checks", "failed", "The preview could not be started. Review the build report and retry.");
@@ -702,7 +705,7 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
     try {
       await api.put("/ai/projects/" + projectOverride.id + "/files", { files: filesOverride });
       const { data: queued } = await api.post("/ai/projects/" + projectOverride.id + "/autonomous-repair");
-      setAutonomousJob({ job_id: queued.job_id, project_id: project.id, status: "queued", stage: "queued", message: queued.message, repair_attempts: 0 });
+      setAutonomousJob({ job_id: queued.job_id, project_id: projectOverride.id, status: "queued", stage: "queued", message: queued.message, repair_attempts: 0 });
       toast.success("Autonomous repair queued. Progress will continue updating if you navigate away and return.");
     } catch (error) {
       toast.error(formatApiErrorDetail(error.response?.data?.detail) || "Could not start autonomous repair.");
