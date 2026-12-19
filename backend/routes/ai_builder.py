@@ -1257,6 +1257,29 @@ async def autonomously_repair_agent_project(project_id: str, user: dict = Depend
     return {"job_id": job_id, "project_id": str(oid), "status": "queued", "message": "Autonomous repair queued."}
 
 
+@router.get("/projects/{project_id}/autonomous-repair-jobs/latest")
+async def get_latest_autonomous_repair_job(project_id: str, user: dict = Depends(get_current_user)):
+    try:
+        ObjectId(project_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail="Project not found")
+    job = await get_db().ai_autonomous_repair_jobs.find_one(
+        {"project_id": project_id, "user_id": user["id"]},
+        sort=[("created_at", -1)],
+    )
+    if not job:
+        return {"job": None}
+    return {"job": {
+        "job_id": job["_id"], "project_id": job.get("project_id"),
+        "status": job.get("status"), "stage": job.get("stage"),
+        "message": job.get("message"), "repair_attempts": job.get("repair_attempts", 0),
+        "validation_history": job.get("validation_history", []),
+        "result": job.get("result"), "created_at": job.get("created_at"),
+        "updated_at": job.get("updated_at"), "finished_at": job.get("finished_at"),
+        "cancel_requested": bool(job.get("cancel_requested")),
+    }}
+
+
 @router.get("/autonomous-repair-jobs/{job_id}")
 async def get_autonomous_repair_job(job_id: str, user: dict = Depends(get_current_user)):
     job = await get_db().ai_autonomous_repair_jobs.find_one({"_id": job_id, "user_id": user["id"]})
@@ -1268,16 +1291,24 @@ async def get_autonomous_repair_job(job_id: str, user: dict = Depends(get_curren
 @router.post("/autonomous-repair-jobs/{job_id}/cancel")
 async def cancel_autonomous_repair_job(job_id: str, user: dict = Depends(get_current_user)):
     now = datetime.now(timezone.utc).isoformat()
-    result = await get_db().ai_autonomous_repair_jobs.update_one(
+    db = get_db()
+    result = await db.ai_autonomous_repair_jobs.update_one(
         {"_id": job_id, "user_id": user["id"], "status": "queued"},
-        {"$set": {"status": "cancelled", "stage": "cancelled", "message": "Cancelled before a worker started.", "updated_at": now, "finished_at": now}},
+        {"$set": {"status": "cancelled", "stage": "cancelled",
+                  "message": "Cancelled before a worker started.", "updated_at": now, "finished_at": now}},
     )
-    if not result.modified_count:
-        job = await get_db().ai_autonomous_repair_jobs.find_one({"_id": job_id, "user_id": user["id"]})
-        if not job:
-            raise HTTPException(status_code=404, detail="Repair job not found")
-        raise HTTPException(status_code=409, detail="This job has already started and cannot be cancelled safely.")
-    return {"job_id": job_id, "status": "cancelled"}
+    if result.modified_count:
+        return {"job_id": job_id, "status": "cancelled"}
+    result = await db.ai_autonomous_repair_jobs.update_one(
+        {"_id": job_id, "user_id": user["id"], "status": "running"},
+        {"$set": {"cancel_requested": True, "message": "Cancellation requested. The worker will stop at its next safe checkpoint.", "updated_at": now}},
+    )
+    if result.modified_count:
+        return {"job_id": job_id, "status": "cancellation_requested"}
+    job = await db.ai_autonomous_repair_jobs.find_one({"_id": job_id, "user_id": user["id"]})
+    if not job:
+        raise HTTPException(status_code=404, detail="Repair job not found")
+    raise HTTPException(status_code=409, detail="This job has already finished.")
 
 
 MAX_DAYTONA_BROWSER_TESTS_PER_DAY = 2
