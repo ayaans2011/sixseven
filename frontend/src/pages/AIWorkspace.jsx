@@ -261,14 +261,17 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
 
   useEffect(() => { loadProjects(); }, []);
 
+  const autonomousJobId = autonomousJob?.job_id;
+  const autonomousJobStatus = autonomousJob?.status;
+
   useEffect(() => {
-    const active = autonomousJob && ["queued", "running"].includes(autonomousJob.status);
-    if (!project?.id || !active || !autonomousJob.job_id) return undefined;
+    const active = ["queued", "running"].includes(autonomousJobStatus);
+    if (!project?.id || !active || !autonomousJobId) return undefined;
     let stopped = false;
     let timer;
     const poll = async () => {
       try {
-        const { data } = await api.get("/ai/autonomous-repair-jobs/" + autonomousJob.job_id);
+        const { data } = await api.get("/ai/autonomous-repair-jobs/" + autonomousJobId);
         if (stopped) return;
         setAutonomousJob(data);
         if (["completed", "needs_manual_review", "failed", "cancelled"].includes(data.status)
@@ -288,7 +291,7 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
     };
     timer = window.setTimeout(poll, 500);
     return () => { stopped = true; window.clearTimeout(timer); };
-  }, [project?.id, autonomousJob?.job_id, autonomousJob?.status, autonomousAppliedJobId]);
+  }, [project?.id, autonomousJobId, autonomousJobStatus, autonomousAppliedJobId]);
 
 
 
@@ -677,7 +680,7 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
   const cancelAutonomousRepair = async () => {
     if (!autonomousJob?.job_id) return;
     try {
-      const { data } = await api.post("/ai/autonomous-repair-jobs/" + autonomousJob.job_id + "/cancel");
+      const { data } = await api.post("/ai/autonomous-repair-jobs/" + autonomousJobId + "/cancel");
       setAutonomousJob((current) => ({ ...current, status: data.status === "cancelled" ? "cancelled" : "running", cancel_requested: true, message: data.status === "cancelled" ? "Cancelled." : "Cancellation requested; waiting for a safe checkpoint." }));
       toast.info(data.status === "cancelled" ? "Repair cancelled." : "Cancellation requested.");
     } catch (error) {
