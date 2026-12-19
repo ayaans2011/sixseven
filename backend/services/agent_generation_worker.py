@@ -43,6 +43,7 @@ async def process_claimed_generation_job(db, job):
         loop = asyncio.get_running_loop()
         checkpoint_files = dict(job.get("checkpoint_files") or {})
         def persist_checkpoint(path, content, all_files):
+            job["checkpoint_files"] = all_files
             future = asyncio.run_coroutine_threadsafe(
                 db.ai_generation_jobs.update_one(
                     {"_id": job_id, "status": "running"},
