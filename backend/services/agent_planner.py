@@ -148,7 +148,7 @@ def create_agent_plan(prompt: str) -> dict[str, Any]:
                             {"role": "user", "content": prompt},
                         ],
                         "temperature": 0.1,
-                        "max_tokens": 2048,
+                        "max_tokens": 8192,
                     },
                     timeout=(10, 75),
                 )
@@ -181,14 +181,14 @@ def create_agent_plan(prompt: str) -> dict[str, Any]:
             # A provider can return HTTP 200 with truncated or malformed JSON.
             # Treat that as a recoverable primary-provider failure and make one
             # bounded OpenRouter attempt when the fallback is explicitly enabled.
-            if provider != "aicredits" or os.environ.get("AI_ALLOW_OPENROUTER_FALLBACK", "").strip().lower() not in {"1", "true", "yes"}:
+            if provider not in {"aicredits", "openrouter-fallback"} or os.environ.get("AI_ALLOW_OPENROUTER_FALLBACK", "").strip().lower() not in {"1", "true", "yes"}:
                 raise
             openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
             if not openrouter_key:
                 raise
             fallback_model = os.environ.get("OPENROUTER_MODEL", "openrouter/free").strip() or "openrouter/free"
             logger = logging.getLogger(__name__)
-            logger.warning("AICredits returned an invalid plan; trying OpenRouter recovery model=%s", fallback_model)
+            logger.warning("AI provider returned an invalid plan; trying OpenRouter recovery provider=%s model=%s", provider, fallback_model)
             fallback_response = requests.post(
                 "https://openrouter.ai/api/v1/chat/completions",
                 headers={
