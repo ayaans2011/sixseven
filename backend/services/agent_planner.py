@@ -8,7 +8,7 @@ from typing import Any
 import requests
 from fastapi import HTTPException
 
-from services.ai_agent import resolve_provider_model
+from services.ai_agent import _request_cloudflare_fallback, resolve_provider_model
 
 MAX_PLAN_STEPS = 12
 
@@ -155,6 +155,23 @@ def create_agent_plan(prompt: str) -> dict[str, Any]:
                 response = fallback_response
                 provider = "openrouter-fallback"
                 model = fallback_model
+
+        # If the primary provider and optional OpenRouter backup are unavailable,
+        # try the already-configured Cloudflare Workers AI backup. This path is
+        # deliberately opt-in inside _request_cloudflare_fallback and requires
+        # the enable flag plus account-scoped credentials.
+        if response.status_code >= 400 and provider in {"aicredits", "openrouter-fallback"}:
+            cloudflare_response, cloudflare_model = _request_cloudflare_fallback(
+                prompt, system, 8192
+            )
+            if cloudflare_response is not None:
+                logging.getLogger(__name__).warning(
+                    "Planning provider backup selected: Cloudflare Workers AI model=%s",
+                    cloudflare_model,
+                )
+                response = cloudflare_response
+                provider = "cloudflare-fallback"
+                model = cloudflare_model
 
         if response.status_code >= 400:
             if provider == "aicredits" and response.status_code == 401:
