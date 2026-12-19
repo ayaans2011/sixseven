@@ -61,6 +61,43 @@ def openrouter_fallback_enabled() -> bool:
     return os.environ.get("AI_ALLOW_OPENROUTER_FALLBACK", "").strip().lower() in {"1", "true", "yes"}
 
 
+def cloudflare_fallback_enabled() -> bool:
+    """Cloudflare Workers AI fallback is opt-in and requires account-scoped credentials."""
+    enabled = os.environ.get("AI_ALLOW_CLOUDFLARE_FALLBACK", "").strip().lower() in {"1", "true", "yes"}
+    return bool(
+        enabled
+        and os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
+        and os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
+    )
+
+
+def _request_cloudflare_fallback(prompt: str, system_prompt: str, output_budget: int):
+    """Request one bounded OpenAI-compatible completion from Cloudflare Workers AI."""
+    account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
+    token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
+    model = os.environ.get(
+        "CLOUDFLARE_AI_MODEL", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+    ).strip()
+    if not cloudflare_fallback_enabled():
+        return None, None
+    endpoint = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1/chat/completions"
+    response = requests.post(
+        endpoint,
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        json={
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": 0.1,
+            "max_tokens": max(1024, min(int(output_budget), 8192)),
+        },
+        timeout=(10, 120),
+    )
+    return response, model
+
+
 ALLOWED_SUFFIXES = {".mjs", ".cjs", ".scss", ".sass", ".vue", ".svelte", ".mdx", ".prisma", ".graphql", ".gql", ".html", ".css", ".js", ".jsx", ".ts", ".tsx", ".json", ".md", ".svg", ".txt", ".py", ".toml", ".yaml", ".yml", ".xml", ".ini", ".cfg", ".go", ".java", ".kt", ".swift", ".rs", ".c", ".h", ".cpp", ".hpp", ".cs", ".php", ".rb", ".sql", ".mod", ".gradle", ".properties"}
 BLOCKED_NAMES = {".env", ".env.local", ".env.production", "id_rsa", "id_ed25519"}
 ALLOWED_FILENAMES = {"dockerfile", "makefile", "procfile", ".gitignore", ".dockerignore"}
@@ -262,6 +299,17 @@ def _request_project_json(prompt: str, max_output_tokens: int | None = None, ret
                 )
                 model = fallback_model
                 provider = "openrouter-fallback"
+        # Cloudflare is a third, separately opt-in fallback. It is never used
+        # unless the account ID, API token and explicit enable flag are present.
+        if response.status_code >= 400 and cloudflare_fallback_enabled():
+            cloudflare_response, cloudflare_model = _request_cloudflare_fallback(
+                prompt, system_prompt, output_budget
+            )
+            if cloudflare_response is not None and cloudflare_response.status_code < 400:
+                response = cloudflare_response
+                provider = "cloudflare-workers-ai"
+                model = cloudflare_model
+                logger.warning("Using configured Cloudflare Workers AI fallback model=%s", model)
         if response.status_code >= 400:
             # Never log prompts, credentials, or provider response bodies.
             error_code = _generation_error_code(response.status_code)
@@ -313,6 +361,28 @@ def _request_project_json(prompt: str, max_output_tokens: int | None = None, ret
                      "total_tokens": int(usage_data.get("total_tokens", 0) or 0)}
         if not usage["total_tokens"]:
             usage["total_tokens"] = usage["input_tokens"] + usage["output_tokens"]
+        if finish_reason == "length" and provider in {"aicredits", "openrouter-fallback"} and cloudflare_fallback_enabled():
+            cloudflare_response, cloudflare_model = _request_cloudflare_fallback(
+                prompt, system_prompt, output_budget
+            )
+            if cloudflare_response is not None and cloudflare_response.status_code < 400:
+                cloudflare_payload = cloudflare_response.json()
+                cloudflare_choices = cloudflare_payload.get("choices") or []
+                cloudflare_choice = cloudflare_choices[0] if cloudflare_choices and isinstance(cloudflare_choices[0], dict) else {}
+                cloudflare_message = cloudflare_choice.get("message") or {}
+                content = cloudflare_message.get("content", "")
+                finish_reason = cloudflare_choice.get("finish_reason")
+                cloudflare_usage = cloudflare_payload.get("usage") or {}
+                usage = {
+                    "input_tokens": int(cloudflare_usage.get("prompt_tokens", 0) or 0),
+                    "output_tokens": int(cloudflare_usage.get("completion_tokens", 0) or 0),
+                    "total_tokens": int(cloudflare_usage.get("total_tokens", 0) or 0),
+                }
+                if not usage["total_tokens"]:
+                    usage["total_tokens"] = usage["input_tokens"] + usage["output_tokens"]
+                provider = "cloudflare-workers-ai"
+                model = cloudflare_model
+                logger.warning("OpenRouter output was truncated; using configured Cloudflare fallback model=%s", model)
         if finish_reason == "length":
             logger.warning("Agent provider output truncated: provider=%s model=%s finish_reason=%s output_tokens=%s output_budget=%s", provider, model, finish_reason, usage["output_tokens"], output_budget)
             raise HTTPException(status_code=502, detail="The AI response reached its output limit before the project was complete. The configured token ceiling was reached; use a smaller project request or a model with a larger output limit.")
