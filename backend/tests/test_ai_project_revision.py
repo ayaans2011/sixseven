@@ -61,6 +61,10 @@ def test_agent_revision_generates_proposal_from_existing_files(monkeypatch):
 
     monkeypatch.setattr(ai_builder, "audit_log", fake_audit)
 
+    import routes.ai_credits as ai_credits
+    async def fake_record_usage(*_args, **_kwargs): return None
+    monkeypatch.setattr(ai_credits, "record_ai_usage", fake_record_usage)
+
     result = asyncio.run(
         ai_builder.revise_agent_project_files(
             "0123456789abcdef01234567",
