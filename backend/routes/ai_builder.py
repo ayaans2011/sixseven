@@ -573,6 +573,8 @@ async def get_agent_generation_job(job_id: str, user: dict = Depends(get_current
     }
     if job.get("error_code"):
         response["error_code"] = job["error_code"]
+    response["completed_files"] = len(job.get("checkpoint_files") or {})
+    response["can_retry"] = job.get("status") == "failed" and bool(job.get("checkpoint_files"))
     if job.get("status") == "completed" and job.get("project_id"):
         project = await db.ai_projects.find_one({
             "_id": job["project_id"], "user_id": user["id"], "project_type": "multi_file",
