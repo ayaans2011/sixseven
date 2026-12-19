@@ -102,3 +102,17 @@ def test_agent_generation_job_returns_saved_project_when_completed(monkeypatch):
     assert result["status"] == "completed"
     assert result["project"]["title"] == "Student Portal"
     assert result["project"]["file_count"] == 1
+
+def test_autonomous_repair_job_routes_are_registered():
+    from routes.ai_builder import router
+
+    paths = {route.path: route for route in router.routes}
+    assert "/api/ai/projects/{project_id}/autonomous-repair" in paths
+    assert "/api/ai/autonomous-repair-jobs/{job_id}" in paths
+    assert "/api/ai/autonomous-repair-jobs/{job_id}/cancel" in paths
+
+
+def test_autonomous_repair_worker_module_imports():
+    from services.autonomous_repair_worker import run_autonomous_repair_worker
+
+    assert callable(run_autonomous_repair_worker)
