@@ -43,6 +43,11 @@ async def process_claimed_plan_job(db, job):
                 "finished_at": _now().isoformat(),
             }},
         )
+        from security import audit_log
+        await audit_log(
+            "ai_agent_project_planned", job["user_id"], job.get("user_email"),
+            "ai_project", "planning_only",
+        )
         logger.info("AI planning job completed: job_id=%s", str(job_id))
         return "completed"
     except Exception as exc:
