@@ -434,3 +434,58 @@ def test_generate_project_files_never_exceeds_hard_output_budget(monkeypatch):
     result = ai_agent.generate_project_files("Create a website.", max_output_tokens=50000)
     assert "index.html" in result
     assert budgets == [4096, 8192, 16000]
+
+
+def test_generation_error_classifier_does_not_retry_output_limit():
+    import services.ai_agent as ai_agent
+
+    error = HTTPException(
+        status_code=502,
+        detail="The AI response reached its output limit before the project was complete.",
+    )
+    assert ai_agent._generation_error_code(error.status_code, error.detail) == "output_limit_reached"
+    assert ai_agent._is_retryable_generation_error(error) is False
+
+
+def test_generate_project_files_does_not_repeat_max_token_failure(monkeypatch):
+    import services.ai_agent as ai_agent
+
+    calls = []
+
+    def max_tokens(_prompt, *args, **kwargs):
+        calls.append(kwargs)
+        raise HTTPException(
+            status_code=502,
+            detail="The AI response reached its output limit before the project was complete. The configured token ceiling was reached.",
+        )
+
+    monkeypatch.setattr(ai_agent, "_request_project_json", max_tokens)
+    with pytest.raises(HTTPException) as exc:
+        ai_agent.generate_project_files("Create a large website.", max_output_tokens=16000)
+    assert "configured token ceiling" in exc.value.detail
+    assert len(calls) == 1
+
+
+def test_request_project_json_detects_openai_compatible_length_finish_reason(monkeypatch):
+    from types import SimpleNamespace
+    import services.ai_agent as ai_agent
+
+    monkeypatch.setenv("AI_PROVIDER", "groq")
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    monkeypatch.delenv("AI_MODEL", raising=False)
+    monkeypatch.setattr(
+        ai_agent.requests,
+        "post",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            status_code=200,
+            json=lambda: {
+                "choices": [{"finish_reason": "length", "message": {"content": '{"files":{}}'}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 100, "total_tokens": 110},
+            },
+        ),
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        ai_agent._request_project_json("Create a project.", max_output_tokens=2048)
+    assert exc.value.status_code == 502
+    assert "output limit" in exc.value.detail
