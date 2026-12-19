@@ -150,6 +150,7 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
   const [prompt, setPrompt] = useState("");
   const [title, setTitle] = useState("");
   const [mode, setMode] = useState("multi_file");
+  const [autonomousBuildMode, setAutonomousBuildMode] = useState(false);
   const [project, setProject] = useState(null);
   const [projects, setProjects] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -320,7 +321,8 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
       toast.error(`Describe your project in at least ${minimum} characters.`);
       return;
     }
-    const requestText = prompt.trim();
+    let requestText = prompt.trim();
+    const runAutonomously = autonomousBuildMode && mode === "multi_file";
     setLoading(true);
     setProject(null);
     setFiles({});
@@ -337,6 +339,14 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
     ]);
     try {
       if (mode === "multi_file") {
+        if (runAutonomously) {
+          updateAgentStep("Planning implementation", "running", "Creating a structured plan before generating the project.");
+          const { data: planned } = await api.post("/ai/agent/plan", { prompt: requestText });
+          setProjectPlan(planned.plan);
+          const planContext = [planned.plan.summary, ...(planned.plan.steps || []).map((step) => `${step.title}: ${step.description}. Validation: ${step.validation || "Check the completed implementation."}`)].join("\n").slice(0, 3200);
+          requestText = `${requestText}\n\nImplementation plan to follow:\n${planContext}`.slice(0, 7900);
+          updateAgentStep("Planning implementation", "complete", `${planned.plan.steps?.length || 0} implementation steps prepared.`);
+        }
         const { data: queued } = await api.post("/ai/agent/generate", { prompt: requestText, title: title.trim() || undefined });
         if (queued.credit_balance != null) setCreditBalance(queued.credit_balance);
         updateAgentStep("Generating project files", "running", "Generation is running in the background. You can wait here while the job continues.");
@@ -367,9 +377,29 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
         setActiveFile(Object.keys(data.project.files || {})[0] || "");
         updateAgentStep("Generating project files", "complete", `${Object.keys(data.project.files || {}).length} project files were generated.`);
         updateAgentStep("Saving the project", "complete", "The project has been saved to your account.");
-        updateAgentStep("Running isolated checks", "skipped", "The global sandbox checker is not triggered automatically. Use Run live preview for a per-user production build check.");
-        updateAgentStep("Repairing detected issues", "skipped", "Automatic build repair runs when the live preview production build reports an error.");
-        updateAgentStep("Ready for preview", "complete", "Your project is ready. Start a live preview when you want to run it.");
+        if (runAutonomously) {
+          updateAgentStep("Running isolated checks", "running", "Starting the isolated build and live preview.");
+          const previewResult = await createLivePreview(generatedProject, data.project.files || {});
+          if (previewResult?.preview_url) {
+            updateAgentStep("Running browser checks", "running", "Checking the generated app in a real browser.");
+            const browserResult = await runBrowserSmokeTest(generatedProject, previewResult.preview_url);
+            if (browserResult && browserResult.status !== "passed") {
+              updateAgentStep("Repairing detected issues", "running", "Browser checks found issues. Queueing bounded autonomous repair.");
+              await runAutonomousRepair(generatedProject, data.project.files || {});
+            } else if (browserResult?.status === "passed") {
+              updateAgentStep("Running browser checks", "complete", "Browser smoke tests passed.");
+              updateAgentStep("Repairing detected issues", "skipped", "No repair was needed.");
+            }
+          } else {
+            updateAgentStep("Running isolated checks", "failed", "The preview could not be started. Review the build report and retry.");
+            updateAgentStep("Repairing detected issues", "skipped", "Automatic repair was not started because no preview was available.");
+          }
+          updateAgentStep("Ready for preview", "complete", "Autonomous build workflow finished. Review the validation report and preview.");
+        } else {
+          updateAgentStep("Running isolated checks", "skipped", "Use Run live preview to build and validate this project.");
+          updateAgentStep("Repairing detected issues", "skipped", "Enable Autonomous build mode to run browser checks and bounded repair automatically.");
+          updateAgentStep("Ready for preview", "complete", "Your project is ready. Start a live preview when you want to run it.");
+        }
         setAgentConversation((current) => [...current, {
           role: "assistant",
           content: "The project generation workflow has finished. Open the activity steps above to see what passed, what was repaired, and what still needs verification.",
@@ -583,8 +613,8 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
     } finally { setSandboxRunning(false); }
   };
 
-  const createLivePreview = async () => {
-    if (!project?.id || project.project_type !== "multi_file" || livePreviewLoading) return;
+  const createLivePreview = async (projectOverride = project, filesOverride = files) => {
+    if (!projectOverride?.id || projectOverride.project_type !== "multi_file" || livePreviewLoading) return null;
     setLivePreviewLoading(true);
     setLivePreviewUrl("");
     setRuntimeDiagnostics(null);
@@ -598,13 +628,13 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
       { label: "Automatic repair", status: "pending", detail: "Only used if the production build fails." },
     ]);
     try {
-      await api.put("/ai/projects/" + project.id + "/files", { files });
+      await api.put("/ai/projects/" + projectOverride.id + "/files", { files: filesOverride });
       updateAgentStep("Saving current files", "complete", "Latest source files are saved.");
       updateAgentStep("Installing dependencies", "running", "Daytona is preparing the isolated environment.");
       updateAgentStep("Running production build", "running", "Installing packages and running npm run build when configured.");
       let data;
       try {
-        const response = await api.post("/ai/projects/" + project.id + "/preview");
+        const response = await api.post("/ai/projects/" + projectOverride.id + "/preview");
         data = response.data;
         updateAgentStep("Installing dependencies", "complete", "Project dependencies were installed.");
         updateAgentStep("Running production build", "complete", data.build_status === "passed" ? "Production build passed." : data.build_status === "no_build_script" ? "No build script is defined; source was prepared for preview." : "No framework build was required.");
@@ -615,19 +645,19 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
         if (previewError.response?.status !== 409) throw previewError;
         updateAgentStep("Running production build", "failed", buildError);
         updateAgentStep("Automatic repair", "running", "The AI is reviewing the build error and preparing a focused repair.");
-        const repairResponse = await api.post("/ai/projects/" + project.id + "/repair", {
+        const repairResponse = await api.post("/ai/projects/" + projectOverride.id + "/repair", {
           instruction: "Fix the reported production build or preview startup error. Preserve the existing design, routes, content, features, framework, and working interactions. Make the smallest necessary source changes and return the complete project.",
           error_message: buildError.slice(0, 7800),
         });
         const repairedFiles = repairResponse.data.files || {};
-        const savedRepair = await api.put("/ai/projects/" + project.id + "/files", { files: repairedFiles });
+        const savedRepair = await api.put("/ai/projects/" + projectOverride.id + "/files", { files: repairedFiles });
         const nextFiles = savedRepair.data.files || repairedFiles;
         setFiles(nextFiles);
         setActiveFile(Object.keys(nextFiles).sort()[0] || "");
         updateAgentStep("Automatic repair", "complete", "The AI repair was saved. Retrying the isolated build once.");
         updateAgentStep("Installing dependencies", "running", "Preparing the repaired project.");
         updateAgentStep("Running production build", "running", "Verifying the repaired source with a second preview attempt.");
-        const retry = await api.post("/ai/projects/" + project.id + "/preview");
+        const retry = await api.post("/ai/projects/" + projectOverride.id + "/preview");
         data = retry.data;
         updateAgentStep("Installing dependencies", "complete", "Dependencies were installed for the repaired project.");
         updateAgentStep("Running production build", "complete", data.build_status === "passed" ? "The repaired production build passed." : "The repaired project has no build script; preview startup succeeded.");
@@ -639,11 +669,13 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
       setApiProxyStatus(data.api_proxy_status || "not_needed");
       await loadProjects();
       toast.success(data.api_proxy_status === "enabled" ? "Frontend and backend are connected through /api." : "Live preview is ready. It will expire automatically.");
+      return data;
     } catch (error) {
       const message = formatApiErrorDetail(error.response?.data?.detail) || "Could not build or start the live preview.";
       updateAgentStep("Starting live preview", "failed", message);
       setAgentConversation((current) => [...current, { role: "assistant", content: "I couldn't complete the build/preview workflow: " + message }]);
       toast.error(message);
+      return null;
     } finally { setLivePreviewLoading(false); }
   };
 
@@ -662,14 +694,14 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
   };
 
 
-  const runAutonomousRepair = async () => {
-    if (!project?.id || project.project_type !== "multi_file" || autonomousJobBusy) return;
+  const runAutonomousRepair = async (projectOverride = project, filesOverride = files) => {
+    if (!projectOverride?.id || projectOverride.project_type !== "multi_file" || autonomousJobBusy) return;
     setAutonomousJobBusy(true);
     setAutonomousJob(null);
     setAutonomousAppliedJobId("");
     try {
-      await api.put("/ai/projects/" + project.id + "/files", { files });
-      const { data: queued } = await api.post("/ai/projects/" + project.id + "/autonomous-repair");
+      await api.put("/ai/projects/" + projectOverride.id + "/files", { files: filesOverride });
+      const { data: queued } = await api.post("/ai/projects/" + projectOverride.id + "/autonomous-repair");
       setAutonomousJob({ job_id: queued.job_id, project_id: project.id, status: "queued", stage: "queued", message: queued.message, repair_attempts: 0 });
       toast.success("Autonomous repair queued. Progress will continue updating if you navigate away and return.");
     } catch (error) {
@@ -688,18 +720,20 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
     }
   };
 
-  const runBrowserSmokeTest = async () => {
-    if (!project?.id || !livePreviewUrl || browserTestRunning) return;
+  const runBrowserSmokeTest = async (projectOverride = project, previewUrl = livePreviewUrl) => {
+    if (!projectOverride?.id || !previewUrl || browserTestRunning) return null;
     setBrowserTestRunning(true);
     setBrowserTestReport(null);
     try {
-      const { data } = await api.post(`/ai/projects/${project.id}/browser-test`);
+      const { data } = await api.post(`/ai/projects/${projectOverride.id}/browser-test`);
       setBrowserTestReport(data);
       toast[data.status === "passed" ? "success" : "error"](
         data.status === "passed" ? "Playwright browser smoke test passed." : "Browser test found issues. Review the report."
       );
+      return data;
     } catch (error) {
       toast.error(formatApiErrorDetail(error.response?.data?.detail) || "Playwright browser test could not run.");
+      return null;
     } finally { setBrowserTestRunning(false); }
   };
 
@@ -890,6 +924,12 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
                 <textarea id="ai-prompt" data-testid="ai-prompt-input" value={prompt} onChange={(event) => setPrompt(event.target.value)} minLength={mode === "multi_file" ? 30 : 20} maxLength={8000} rows={9} placeholder="Build a responsive tuition-centre website with a home page, course cards, enquiry form UI, contact section, and separate HTML, CSS and JavaScript files. Use React or another framework if requested." className="w-full border border-[#D1D5DB] rounded-sm p-3 text-sm leading-relaxed resize-y" />
                 <div className="text-xs text-gray-500 text-right mt-1">{prompt.length}/8000</div>
               </div>
+              {mode === "multi_file" && (
+                <label className="flex items-start gap-2 rounded-sm border border-[#DCE6F2] bg-[#F7FAFE] p-3 text-xs text-gray-700">
+                  <input type="checkbox" checked={autonomousBuildMode} onChange={(event) => setAutonomousBuildMode(event.target.checked)} className="mt-0.5" />
+                  <span><strong className="block text-sm text-gray-900">Autonomous build mode</strong>Plan first, generate the project, launch a live preview (3 credits), run browser checks, and queue bounded repair if checks fail. Planning and repair may use additional credits.</span>
+                </label>
+              )}
               <button type="button" onClick={planProject} data-testid="ai-plan-button" disabled={planning || loading || prompt.trim().length < 30} className="w-full min-h-10 flex items-center justify-center gap-2 border border-[#00509E] text-[#00509E] hover:bg-blue-50 disabled:opacity-50 text-sm font-semibold rounded-sm px-4 py-2">
                 {planning ? <><Loader2 size={15} className="animate-spin" /> Planning project…</> : <><Sparkles size={15} /> Plan before generating</>}
               </button>
