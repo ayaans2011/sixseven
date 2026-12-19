@@ -14,6 +14,7 @@ export default function AdminAIControls() {
   const [offer,setOffer] = useState({threshold_inr:500,bonus_percent:10,enabled:true,minimum_topup_inr:10,maximum_topup_inr:50000});
   const [catalog,setCatalog] = useState([]);
   const [events,setEvents] = useState({alerts:[],spans:[]});
+  const [overview,setOverview] = useState(null);
   const [adjust,setAdjust] = useState({action:"add",credits:"10",reason:"Customer support adjustment",reference:""});
   const [busy,setBusy] = useState(false);
   const loadCustomers = useCallback(async () => { const r=await api.get("/ai/admin/customers",{params:{q}}); setCustomers(r.data); },[q]);
@@ -25,6 +26,7 @@ export default function AdminAIControls() {
       if(tab==="offers") { const r=await api.get("/ai/admin/offers"); setOffer(r.data); }
       if(tab==="catalog") { const r=await api.get("/ai/admin/model-catalog"); setCatalog(r.data.models||[]); }
       if(tab==="events") { const r=await api.get("/ai/admin/observability"); setEvents(r.data); }
+      if(tab==="overview") { const r=await api.get("/ai/admin/company-overview"); setOverview(r.data); }
     } catch(e) { toast.error(formatApiErrorDetail(e.response?.data?.detail)||"Could not load admin AI controls."); }
     finally { setBusy(false); }
   },[tab,loadCustomers]);
@@ -51,10 +53,44 @@ export default function AdminAIControls() {
     catch(e){ toast.error(formatApiErrorDetail(e.response?.data?.detail)); }
     finally { setBusy(false); }
   };
-  const tabs=[["customers","Customers & wallets"],["payments","Payments"],["offers","Recharge offers"],["catalog","Official model prices"],["events","Provider monitoring"]];
+  const tabs=[["overview","Company overview"],["customers","Customers & wallets"],["payments","Payments"],["offers","Recharge offers"],["catalog","Official model prices"],["events","Provider monitoring"]];
   return <div className="space-y-4">
     <div className="flex flex-wrap justify-between items-center gap-3"><div><h2 className="font-serif text-2xl font-bold text-[#0A1128]">AI finance & controls</h2><p className="text-sm text-[#64748B]">Customer wallets, verified payments, offers and AICredits cost monitoring.</p></div><button className="zx-btn-outline" onClick={load} disabled={busy}>{busy?"Loading…":"Refresh"}</button></div>
     <div className="flex flex-wrap gap-2">{tabs.map(([id,label])=><button key={id} onClick={()=>setTab(id)} className={tab===id?"zx-btn-primary":"zx-btn-outline"}>{label}</button>)}</div>
+    {tab==="overview"&&overview&&<div className="space-y-4">
+      <p className="text-xs text-slate-500">All-time collection totals with a separate last-30-days view. Refresh to recalculate.</p>
+      <section className="grid sm:grid-cols-2 xl:grid-cols-4 gap-3">
+        {[
+          ["Registered customers",overview.customer_metrics.registered_customers],
+          ["Paying AI customers",overview.customer_metrics.paying_customers_all_time],
+          ["Verified cash received",money(overview.payments.verified_cash_received_all_time_inr)],
+          ["AI operations",Number(overview.usage.ai_operations_all_time||0).toLocaleString("en-IN")],
+          ["AI provider cost",money(overview.usage.provider_cost_all_time_inr)],
+          ["Preview cost estimate",money(overview.previews.estimated_cost_all_time_inr)],
+          ["Outstanding credits",Number(overview.wallets.outstanding_customer_credits||0).toLocaleString("en-IN")],
+          ["Credit face-value estimate",money(overview.wallets.outstanding_credit_face_value_estimate_inr)]
+        ].map(([label,value])=><div className={card} key={label}><p className="text-xs text-slate-500">{label}</p><p className="text-2xl font-semibold mt-1">{value}</p></div>)}
+      </section>
+      <section className={card}>
+        <h3 className="font-semibold text-lg">Business contribution estimate</h3>
+        <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-3 mt-3">
+          <div><p className="text-xs text-slate-500">Last 30 days verified receipts</p><b>{money(overview.payments.verified_cash_received_last_30_days_inr)}</b></div>
+          <div><p className="text-xs text-slate-500">Last 30 days provider cost</p><b>{money(overview.usage.provider_cost_last_30_days_inr)}</b></div>
+          <div><p className="text-xs text-slate-500">Recorded AI + preview costs</p><b>{money(overview.profitability.estimated_costs_inr)}</b></div>
+          <div><p className="text-xs text-slate-500">Cash contribution before fixed overhead</p><b>{money(overview.profitability.cash_contribution_estimate_before_fixed_overhead_inr)}</b></div>
+        </div>
+        <p className="text-xs text-amber-700 mt-3">{overview.profitability.explanation} Status: {overview.profitability.status}. Missing-cost usage records: {overview.usage.provider_usage_records_missing_cost}; previews without a configured rate: {overview.previews.runs_missing_configured_rate}.</p>
+      </section>
+      <section className={card}>
+        <h3 className="font-semibold">Usage totals</h3>
+        <div className="grid sm:grid-cols-3 gap-3 mt-2 text-sm">
+          <div>Input tokens: <b>{Number(overview.usage.input_tokens_all_time||0).toLocaleString("en-IN")}</b></div>
+          <div>Output tokens: <b>{Number(overview.usage.output_tokens_all_time||0).toLocaleString("en-IN")}</b></div>
+          <div>Total tokens: <b>{Number(overview.usage.total_tokens_all_time||0).toLocaleString("en-IN")}</b></div>
+        </div>
+        <p className="text-xs text-slate-500 mt-2">{overview.customer_metrics.customer_count_note}</p>
+      </section>
+    </div>}
     {tab==="customers" && <>
       <div className={card}><div className="flex flex-wrap gap-2"><input className="zx-input flex-1 min-w-[200px]" placeholder="Search customer name, email or ID" value={q} onChange={e=>setQ(e.target.value)}/><button className="zx-btn-primary" onClick={loadCustomers}>Search</button></div></div>
       <div className="overflow-x-auto"><table className="zx-table"><thead><tr><th>Customer</th><th>Email</th><th>Wallet credits</th><th>Verified paid</th><th>Payments</th><th></th></tr></thead><tbody>{customers.map(c=><tr key={c.id}><td>{c.name||"—"}</td><td>{c.email}</td><td>{Number(c.wallet_balance).toLocaleString("en-IN")}</td><td>{money(c.paid_inr)}</td><td>{c.payment_count}</td><td><button className="zx-link" onClick={()=>openCustomer(c)}>Manage</button></td></tr>)}{!customers.length&&<tr><td colSpan="6">No customers found.</td></tr>}</tbody></table></div>
