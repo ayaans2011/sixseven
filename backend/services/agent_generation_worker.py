@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from pymongo import ReturnDocument
 
 from database import get_db
-from services.ai_agent import generate_project_files
+from services.ai_agent import generate_project_files, get_max_output_tokens
 from routes.ai_credits import refund_credits
 
 logger = logging.getLogger(__name__)
@@ -68,7 +68,7 @@ async def run_agent_generation_worker():
                 )
                 continue
             files, usage, provider_name, model_name = await asyncio.to_thread(
-                generate_project_files, job["prompt"], job.get("max_output_tokens", 4096), True
+                generate_project_files, job["prompt"], max(8192, int(job.get("max_output_tokens") or get_max_output_tokens())), True
             )
             from routes.ai_credits import record_ai_usage
             await record_ai_usage(
