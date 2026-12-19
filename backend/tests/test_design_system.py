@@ -51,3 +51,13 @@ def test_formatted_guidance_includes_visual_and_functional_contracts():
     assert "prefers-reduced-motion" in guidance
     assert "Do not claim persistence" in guidance
     assert "RESPONSIVE RULES:" in guidance
+
+
+
+def test_design_brief_enforces_consistent_professional_control_sizing():
+    brief = build_design_brief("Create a professional responsive business website")
+    rules = brief["component_rules"]
+    assert any("BUTTON SIZE SYSTEM" in rule for rule in rules)
+    assert any("44px minimum height" in rule for rule in rules)
+    assert any("Inputs, selects and textareas" in rule for rule in rules)
+    assert any("restrained spacing rhythm" in rule for rule in rules)
