@@ -116,5 +116,5 @@ def test_provider_failure_marks_job_failed_and_refunds_reserved_credits(monkeypa
     assert refunds == [("user-1", 1200, "reserve-1", "Multi-file generation failed")]
     failed_update = db.ai_generation_jobs.updates[-1][1]["$set"]
     assert failed_update["status"] == "failed"
-    assert "provider temporarily unavailable" in failed_update["message"]
+    assert failed_update["message"] == "The AI could not finish this project. Please try again."
     assert len(db.ai_projects.inserted) == 0
