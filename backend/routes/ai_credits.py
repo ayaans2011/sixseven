@@ -35,9 +35,13 @@ class TopupRequest(BaseModel):
     amount_inr: Decimal = Field(ge=10, le=50000, max_digits=7, decimal_places=2)
 
 
-def _topup_credits_milli(amount: Decimal) -> int:
+def _topup_credits_milli(amount: Decimal, offer: dict | None = None) -> int:
+    settings = offer or {}
+    threshold = Decimal(str(settings.get("threshold_inr", BONUS_THRESHOLD_INR)))
+    rate = Decimal(str(settings.get("bonus_percent", BONUS_RATE * 100))) / Decimal(100)
+    enabled = settings.get("enabled", True)
     base = amount * TOKEN_EQUIVALENTS_PER_RUPEE * 1000
-    bonus = (base * BONUS_RATE) if amount > BONUS_THRESHOLD_INR else Decimal(0)
+    bonus = (base * rate) if enabled and amount > threshold else Decimal(0)
     return int((base + bonus).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
 
 
@@ -244,7 +248,13 @@ async def create_topup(data: TopupRequest, user: dict = Depends(get_current_user
     if not _payments_enabled():
         raise HTTPException(status_code=503, detail="Credit purchases are not enabled yet. The account owner must complete payment setup and approval.")
     amount = data.amount_inr.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-    credits_milli = _topup_credits_milli(amount)
+    offer_row = await db.ai_credit_settings.find_one({"key": "topup_offer"}, {"_id": 0})
+    offer = offer_row.get("value", {}) if offer_row else {}
+    min_amount = Decimal(str(offer.get("minimum_topup_inr", MIN_TOPUP_INR)))
+    max_amount = Decimal(str(offer.get("maximum_topup_inr", MAX_TOPUP_INR)))
+    if amount < min_amount or amount > max_amount:
+        raise HTTPException(status_code=400, detail=f"Top-up amount must be between ₹{min_amount} and ₹{max_amount}.")
+    credits_milli = _topup_credits_milli(amount, offer)
     db = get_db()
     await ensure_wallet(user["id"])
     # Reuse only a checkout for the exact same amount. A pending ₹100 order
