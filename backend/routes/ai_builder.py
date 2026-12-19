@@ -45,6 +45,25 @@ VISUAL_INSPECTION_COST = 1_000
 AI_PLAN_COST = 1_000
 
 
+def _estimate_complexity_surcharge_milli(prompt: str) -> int:
+    """Estimate extra credits before generation from requested scope, not user identity."""
+    text = (prompt or "").lower()
+    score = min(6, len(text) // 500)
+    feature_groups = (
+        ("database", "mongodb", "postgres", "mysql", "firebase", "supabase"),
+        ("authentication", "login", "signup", "roles", "permissions", "admin"),
+        ("payment", "checkout", "subscription", "billing", "upi"),
+        ("api", "backend", "server", "webhook", "integration"),
+        ("dashboard", "analytics", "reports", "charts", "export"),
+        ("realtime", "websocket", "chat", "notification", "live updates"),
+        ("multiple pages", "multi-page", "pages", "routing", "navigation"),
+        ("tests", "testing", "deployment", "docker", "ci/cd"),
+    )
+    score += sum(1 for group in feature_groups if any(term in text for term in group))
+    score += min(4, len(re.findall(r"\\b(?:also|additionally|furthermore|including|plus)\\b", text)))
+    return min(15_000, score * 500)
+
+
 async def _reserve_ai_credits(user: dict, cost: int, description: str):
     operation_id = "ai:" + str(uuid.uuid4())
     if not _is_admin_user(user):
@@ -286,7 +305,8 @@ async def generate_website(data: GenerateWebsiteIn, user: dict = Depends(get_cur
     if len(data.prompt.strip()) < 20:
         raise HTTPException(status_code=422, detail="Please describe your website in at least 20 non-space characters.")
     db = get_db()
-    operation_id = await _reserve_ai_credits(user, HTML_GENERATION_COST, "HTML website generation")
+    credit_cost = HTML_GENERATION_COST + _estimate_complexity_surcharge_milli(data.prompt)
+    operation_id = await _reserve_ai_credits(user, credit_cost, "HTML website generation (complexity-adjusted)")
     try:
         html, usage, provider_name, model_name = await asyncio.to_thread(
             _generate_html, data.prompt.strip(), None, 8192 if _is_admin_user(user) else 3072, True
@@ -306,9 +326,9 @@ async def generate_website(data: GenerateWebsiteIn, user: dict = Depends(get_cur
         )
         await audit_log("ai_website_generated", user["id"], user.get("email"), "ai_project", str(result.inserted_id))
         balance = None if _is_admin_user(user) else round((await get_balance_milli(user["id"])) / 1000, 3)
-        return {"project": _serialize_project(project), "remaining_today": None, "credit_balance": balance}
+        return {"project": _serialize_project(project), "remaining_today": None, "credit_balance": balance, "credits_charged": credit_cost / 1000}
     except Exception:
-        await _refund_ai_credits(user, HTML_GENERATION_COST, operation_id, "HTML generation failed")
+        await _refund_ai_credits(user, credit_cost, operation_id, "HTML generation failed")
         raise
 
 
@@ -459,7 +479,8 @@ async def generate_agent_project(data: AgentGenerateIn, user: dict = Depends(get
         raise HTTPException(status_code=422, detail="Please describe the application in at least 30 non-space characters.")
     db = get_db()
     now = datetime.now(timezone.utc)
-    operation_id = await _reserve_ai_credits(user, MULTIFILE_GENERATION_COST, "Multi-file website generation")
+    credit_cost = MULTIFILE_GENERATION_COST + _estimate_complexity_surcharge_milli(prompt)
+    operation_id = await _reserve_ai_credits(user, credit_cost, "Multi-file website generation (complexity-adjusted)")
     created_at = now.isoformat()
     job = {
         "user_id": user["id"],
@@ -473,13 +494,13 @@ async def generate_agent_project(data: AgentGenerateIn, user: dict = Depends(get
         "updated_at": created_at,
         "expires_at": now + timedelta(hours=48),
         "credit_operation_id": operation_id,
-        "credit_cost_milli": MULTIFILE_GENERATION_COST if not _is_admin_user(user) else 0,
+        "credit_cost_milli": credit_cost if not _is_admin_user(user) else 0,
         "max_output_tokens": 8192 if _is_admin_user(user) else 4096,
     }
     try:
         result = await db.ai_generation_jobs.insert_one(job)
     except Exception:
-        await _refund_ai_credits(user, MULTIFILE_GENERATION_COST, operation_id, "Generation job could not be queued")
+        await _refund_ai_credits(user, credit_cost, operation_id, "Generation job could not be queued")
         raise
     balance = None if _is_admin_user(user) else round((await get_balance_milli(user["id"])) / 1000, 3)
     return {"job_id": str(result.inserted_id), "status": "queued", "remaining_today": None, "credit_balance": balance}
@@ -941,6 +962,9 @@ async def create_agent_project_preview(project_id: str, user: dict = Depends(get
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
+    preview_credit_cost = 3_000
+    preview_operation_id = await _reserve_ai_credits(user, preview_credit_cost, "Live preview build (30-minute sandbox)")
+
     try:
         result = await asyncio.to_thread(
             create_daytona_preview,
@@ -949,14 +973,18 @@ async def create_agent_project_preview(project_id: str, user: dict = Depends(get
             project.get("preview_sandbox_id"),
         )
     except DaytonaNotConfigured as exc:
+        await _refund_ai_credits(user, preview_credit_cost, preview_operation_id, "Live preview could not be configured")
         raise HTTPException(status_code=503, detail=str(exc))
     except DaytonaBuildError as exc:
+        await _refund_ai_credits(user, preview_credit_cost, preview_operation_id, "Live preview build failed")
         logger.warning("Daytona project build failed for project_id=%s: %s", project_id, str(exc)[:300])
         raise HTTPException(status_code=409, detail=str(exc))
     except DaytonaPreviewError as exc:
+        await _refund_ai_credits(user, preview_credit_cost, preview_operation_id, "Live preview failed")
         logger.warning("Daytona preview failed for project_id=%s: %s", project_id, str(exc)[:300])
         raise HTTPException(status_code=502, detail=str(exc))
     except Exception:
+        await _refund_ai_credits(user, preview_credit_cost, preview_operation_id, "Live preview failed unexpectedly")
         logger.exception("Unexpected Daytona preview failure for project_id=%s", project_id)
         raise HTTPException(status_code=502, detail="Could not create a live preview. Please try again.")
 
@@ -986,7 +1014,8 @@ async def create_agent_project_preview(project_id: str, user: dict = Depends(get
         "backend_url": result.get("backend_url"),
         "backend_status": result.get("backend_status", "not_detected"),
         "api_proxy_status": result.get("api_proxy_status", "not_needed"),
-        "message": "This preview runs in an isolated sandbox and expires automatically.",
+        "message": "This preview runs in an isolated sandbox and expires automatically. 3 credits were charged for this successful launch.",
+        "credits_charged": 0 if _is_admin_user(user) else preview_credit_cost / 1000,
     }
 
 
