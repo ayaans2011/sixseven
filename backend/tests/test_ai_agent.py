@@ -467,7 +467,7 @@ def test_generate_project_files_retries_manifest_output_limit_once(monkeypatch):
     monkeypatch.setattr(ai_agent, "_request_project_json", fake_request)
     files = ai_agent.generate_project_files("Create a large website.", max_output_tokens=16000)
     assert "Recovered" in files["index.html"]
-    assert [budget for _, budget in calls] == [4096, 16000, 16000]
+    assert [budget for _, budget in calls] == [4096, 16000, 8192]
     assert "COMPACT MANIFEST RECOVERY" in calls[1][0]
 
 
