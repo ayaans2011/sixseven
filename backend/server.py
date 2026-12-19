@@ -29,6 +29,7 @@ from routes.support import router as support_router
 from routes.coupons import router as coupons_router
 from routes.ai_builder import router as ai_builder_router
 from routes.ai_credits import router as ai_credits_router
+from routes.ai_admin_controls import router as ai_admin_controls_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("zeroaxis")
@@ -70,6 +71,7 @@ app.include_router(support_router)
 app.include_router(coupons_router)
 app.include_router(ai_builder_router)
 app.include_router(ai_credits_router)
+app.include_router(ai_admin_controls_router)
 
 
 @app.get("/api/")
