@@ -307,8 +307,6 @@ def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bo
         "List the smallest complete set of files, include a recognised entry file, and keep it to at most 20 files. "
         "No markdown or explanations.\n\nUSER REQUIREMENTS:\n" + str(prompt)[:MAX_PROJECT_CHARS]
     )
-    manifest_raw, manifest_usage, provider, model = _request_project_json(manifest_prompt, min(budget, 2048), return_usage=True)
-
     def parse_object(raw: str, label: str) -> dict:
         value = (raw or "").strip()
         fenced = re.fullmatch(r"```(?:json)?\s*([\s\S]*?)\s*```", value, re.IGNORECASE)
@@ -326,12 +324,46 @@ def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bo
             raise HTTPException(status_code=502, detail=f"The AI returned an invalid {label}.")
         return parsed
 
-    manifest = parse_object(manifest_raw, "project file plan")
-    planned = manifest.get("files")
-    if not isinstance(planned, dict) or not planned or len(planned) > 20:
-        raise HTTPException(status_code=502, detail="The AI returned an invalid project file plan. Please simplify the request.")
+    usage = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+    planned = None
+    last_plan_error = None
+    for plan_attempt in range(2):
+        retry_instruction = (
+            "\\nIMPORTANT: Output exactly one valid JSON object. Its \\\"files\\\" value MUST be an object mapping file paths to short purpose strings. "
+            "Do not return an array, markdown, prose, or source code."
+            if plan_attempt else ""
+        )
+        manifest_raw, manifest_usage, provider, model = _request_project_json(
+            manifest_prompt + retry_instruction, min(budget, 2048), return_usage=True
+        )
+        for key in usage:
+            usage[key] += int(manifest_usage.get(key, 0) or 0)
+        try:
+            manifest = parse_object(manifest_raw, "project file plan")
+            candidate = manifest.get("files")
+            if isinstance(candidate, list):
+                candidate = {
+                    item.get("path") or item.get("file") or item.get("name"): (
+                        item.get("purpose") or item.get("description") or "Project source file"
+                    )
+                    for item in candidate if isinstance(item, dict)
+                    and (item.get("path") or item.get("file") or item.get("name"))
+                }
+            if not isinstance(candidate, dict) or not candidate or len(candidate) > 20:
+                raise HTTPException(status_code=502, detail="The AI returned an invalid project file plan.")
+            planned = candidate
+            last_plan_error = None
+            break
+        except HTTPException as exc:
+            if exc.status_code != 502:
+                raise
+            last_plan_error = exc
+    if planned is None:
+        raise HTTPException(
+            status_code=502,
+            detail="The AI could not produce a valid project file plan after two attempts. Try a shorter, simpler project description.",
+        ) from last_plan_error
     files = {}
-    usage = {key: int(manifest_usage.get(key, 0) or 0) for key in ("input_tokens", "output_tokens", "total_tokens")}
     for path, purpose in planned.items():
         if not isinstance(path, str) or not isinstance(purpose, str):
             raise HTTPException(status_code=502, detail="The AI returned an invalid project file plan.")
