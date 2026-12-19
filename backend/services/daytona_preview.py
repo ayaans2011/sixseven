@@ -362,7 +362,7 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
             sandbox.process.start(
                 server_command,
                 cwd=frontend_cwd,
-                execution_timeout=PREVIEW_LIFETIME_SECONDS,
+                execution_timeout=lifetime_seconds,
                 keep_logs="until_cleanup",
                 name="zeroaxis-frontend",
             )
@@ -373,7 +373,7 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
                 sandbox.process.start(
                     f"python3 {GATEWAY_SCRIPT_PATH}",
                     cwd=PREVIEW_ROOT,
-                    execution_timeout=PREVIEW_LIFETIME_SECONDS,
+                    execution_timeout=lifetime_seconds,
                     keep_logs="until_cleanup",
                     name="zeroaxis-gateway",
                 )
