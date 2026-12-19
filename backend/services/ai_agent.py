@@ -411,6 +411,7 @@ def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bo
         )
         last_error = None
         for attempt in range(2):
+            file_provider, file_model = provider, model
             try:
                 # A complete source file often needs substantially more than 4K
                 # output tokens. Start with 8K and escalate the retry to the
@@ -434,7 +435,7 @@ def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bo
             except HTTPException as exc:
                 last_error = exc
                 error_code = _generation_error_code(exc.status_code, exc.detail)
-                logger.warning("Agent generation file failed: provider=%s model=%s file=%s attempt=%s output_budget=%s error_code=%s status=%s", file_provider if "file_provider" in locals() else provider, file_model if "file_model" in locals() else model, path, attempt + 1, file_budget, error_code, exc.status_code)
+                logger.warning("Agent generation file failed: provider=%s model=%s file=%s attempt=%s output_budget=%s error_code=%s status=%s", file_provider, file_model, path, attempt + 1, file_budget, error_code, exc.status_code)
                 if not _is_retryable_generation_error(exc) or attempt == 1:
                     raise
         if last_error:
