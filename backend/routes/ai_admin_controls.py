@@ -216,6 +216,15 @@ def _span_attributes(span):
     return attrs
 
 
+@router.get("/observability")
+async def get_aicredits_observability(user: dict = Depends(get_current_user)):
+    _require_admin(user)
+    db = get_db()
+    alerts = await db.ai_credits_alerts.find({}, {"_id": 0}).sort("received_at", -1).limit(100).to_list(100)
+    spans = await db.ai_credits_otel_spans.find({}, {"_id": 0, "span_key": 0, "trace_id": 0}).sort("received_at", -1).limit(200).to_list(200)
+    return {"alerts": alerts, "spans": spans}
+
+
 @router.post("/integrations/aicredits/otel/v1/traces")
 async def ingest_aicredits_otel(request: Request, authorization: str | None = Header(default=None)):
     expected = os.environ.get("AICREDITS_OTEL_INGEST_TOKEN", "").strip()
