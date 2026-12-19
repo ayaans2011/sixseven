@@ -501,6 +501,8 @@ def test_output_limit_uses_compact_recovery_attempt(monkeypatch):
     def fake_request(prompt, max_output_tokens=None, return_usage=False):
         calls.append((prompt, max_output_tokens))
         if len(calls) == 1:
+            return ('{"files":{"index.html":"home page"}}', usage, "mock", "test-model")
+        if len(calls) == 2:
             raise HTTPException(
                 status_code=502,
                 detail="The AI response reached its output limit before the project was complete.",
