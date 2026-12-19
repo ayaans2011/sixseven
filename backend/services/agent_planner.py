@@ -1,5 +1,6 @@
 """AI planning layer for ZEROAXIS. Plans are advisory and never execute code."""
 import json
+import logging
 import os
 import re
 from typing import Any
@@ -186,7 +187,7 @@ def create_agent_plan(prompt: str) -> dict[str, Any]:
             if not openrouter_key:
                 raise
             fallback_model = os.environ.get("OPENROUTER_MODEL", "openrouter/free").strip() or "openrouter/free"
-            logger = __import__("logging").getLogger(__name__)
+            logger = logging.getLogger(__name__)
             logger.warning("AICredits returned an invalid plan; trying OpenRouter recovery model=%s", fallback_model)
             fallback_response = requests.post(
                 "https://openrouter.ai/api/v1/chat/completions",
