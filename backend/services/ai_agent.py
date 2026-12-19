@@ -128,7 +128,7 @@ def build_project_architecture_guidance(prompt: str) -> str:
 
 
 def _request_project_json(prompt: str, max_output_tokens: int | None = None, return_usage: bool = False):
-    output_budget = max(2048, min(int(max_output_tokens or get_max_output_tokens()), 8192))
+    output_budget = max(2048, min(int(max_output_tokens or get_max_output_tokens()), 16000))
     provider = os.environ.get("AI_PROVIDER", "gemini").strip().lower()
     model = os.environ.get("AI_MODEL", "").strip()
     if provider == "aicredits":
@@ -273,8 +273,11 @@ def _request_project_json(prompt: str, max_output_tokens: int | None = None, ret
                      "output_tokens": int(usage_data.get("candidatesTokenCount", 0) or 0),
                      "total_tokens": int(usage_data.get("totalTokenCount", 0) or 0)}
             candidates = payload.get("candidates") or []
+            finish_reason = candidates[0].get("finishReason") if candidates else None
             parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
             content = "\n".join(part.get("text", "") for part in parts if isinstance(part, dict))
+            if finish_reason == "MAX_TOKENS":
+                raise HTTPException(status_code=502, detail="The AI response reached its output limit before the project was complete. Increase the generation token budget or use a smaller project request.")
         else:
             content = payload.get("choices", [{}])[0].get("message", {}).get("content", "")
             usage_data = payload.get("usage") or {}
