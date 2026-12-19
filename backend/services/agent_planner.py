@@ -124,6 +124,37 @@ def create_agent_plan(prompt: str) -> dict[str, Any]:
             )
         else:
             raise HTTPException(status_code=500, detail="Unsupported AI_PROVIDER.")
+        # Planning must use the same opt-in OpenRouter failover as project generation.
+        # Keep AICredits primary; only switch for exhausted budget, throttling, or provider outage.
+        if provider == "aicredits" and os.environ.get("AI_ALLOW_OPENROUTER_FALLBACK", "").strip().lower() in {"1", "true", "yes"} and (
+            response.status_code in {402, 429} or response.status_code >= 500
+        ):
+            openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+            if openrouter_key:
+                fallback_model = os.environ.get("OPENROUTER_MODEL", "openrouter/free").strip() or "openrouter/free"
+                fallback_response = requests.post(
+                    "https://openrouter.ai/api/v1/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {openrouter_key}",
+                        "Content-Type": "application/json",
+                        "HTTP-Referer": os.environ.get("OPENROUTER_SITE_URL", "https://zeroaxis.in"),
+                        "X-Title": "ZEROAXIS AI",
+                    },
+                    json={
+                        "model": fallback_model,
+                        "messages": [
+                            {"role": "system", "content": system},
+                            {"role": "user", "content": prompt},
+                        ],
+                        "temperature": 0.1,
+                        "max_tokens": 2048,
+                    },
+                    timeout=(10, 75),
+                )
+                response = fallback_response
+                provider = "openrouter-fallback"
+                model = fallback_model
+
         if response.status_code >= 400:
             if provider == "aicredits" and response.status_code == 401:
                 raise HTTPException(status_code=503, detail="AICredits rejected the API key. Check AICREDITS_API_KEY in the backend environment.")
