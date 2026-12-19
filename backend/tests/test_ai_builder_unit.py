@@ -222,6 +222,10 @@ def test_agent_repair_returns_proposal_without_overwriting_saved_files(monkeypat
     monkeypatch.setattr(ai_builder, "generate_project_files", fake_generate)
     monkeypatch.setattr(ai_builder, "audit_log", fake_audit_log)
 
+    import routes.ai_credits as ai_credits
+    async def fake_record_usage(*_args, **_kwargs): return None
+    monkeypatch.setattr(ai_credits, "record_ai_usage", fake_record_usage)
+
     result = asyncio.run(ai_builder.repair_agent_project(
         str(project_id),
         AgentRepairIn(instruction="Fix the broken page layout", error_message="Layout failed to render"),
