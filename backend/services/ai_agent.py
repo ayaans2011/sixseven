@@ -384,9 +384,11 @@ def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bo
             break
         except HTTPException as exc:
             logger.warning("Agent generation manifest failed: provider=%s model=%s attempt=%s output_budget=%s error_code=%s", provider, model, plan_attempt + 1, manifest_budget, _generation_error_code(exc.status_code, exc.detail))
-            if not _is_retryable_generation_error(exc) or plan_attempt == 1:
+            if not _is_retryable_generation_error(exc):
                 raise
             last_plan_error = exc
+            if plan_attempt == 1:
+                break
     if planned is None:
         raise HTTPException(
             status_code=502,
