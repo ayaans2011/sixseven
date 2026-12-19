@@ -40,9 +40,27 @@ async def process_claimed_generation_job(db, job):
             )
             return "completed"
 
+        loop = asyncio.get_running_loop()
+        checkpoint_files = dict(job.get("checkpoint_files") or {})
+        def persist_checkpoint(path, content, all_files):
+            future = asyncio.run_coroutine_threadsafe(
+                db.ai_generation_jobs.update_one(
+                    {"_id": job_id, "status": "running"},
+                    {"$set": {
+                        "checkpoint_files": all_files,
+                        "completed_files": len(all_files),
+                        "stage": "generating",
+                        "message": f"Generated {len(all_files)} files; continuing with the remaining files.",
+                        "updated_at": _now().isoformat(),
+                    }},
+                ),
+                loop,
+            )
+            future.result(timeout=20)
         files, usage, provider_name, model_name = await asyncio.to_thread(
             generate_project_files, job["prompt"],
             max(8192, int(job.get("max_output_tokens") or get_max_output_tokens())), True,
+            checkpoint_files, persist_checkpoint,
         )
         from routes.ai_credits import record_ai_usage
         await record_ai_usage(
@@ -70,6 +88,7 @@ async def process_claimed_generation_job(db, job):
                 "status": "completed", "stage": "completed",
                 "message": f"Your project is ready ({len(files)} files).",
                 "project_id": result.inserted_id, "file_count": len(files),
+                "checkpoint_files": {}, "completed_files": len(files),
                 "updated_at": _now().isoformat(),
             }},
         )
@@ -77,7 +96,10 @@ async def process_claimed_generation_job(db, job):
         return "completed"
     except Exception as exc:
         message = getattr(exc, "detail", None) or "The AI could not finish this project. Please try again."
-        message = str(message)[:500]
+        checkpoint_count = len(job.get("checkpoint_files") or {})
+        message = str(message)[:420]
+        if checkpoint_count:
+            message += f" {checkpoint_count} completed files were checkpointed and can be reused on retry."
         error_code = (
             _generation_error_code(exc.status_code, message)
             if isinstance(exc, HTTPException)
