@@ -299,34 +299,74 @@ def _request_project_json(prompt: str, max_output_tokens: int | None = None, ret
         raise HTTPException(status_code=502, detail="The AI provider returned an unreadable response.")
 
 
-def generate_project_files(prompt: str, max_output_tokens: int | None = None, return_usage: bool = False):
-    """Generate a file map, retrying once when the model violates the file contract."""
-    first_error = None
-    for attempt in range(2):
-        retry_prompt = prompt
-        if attempt:
-            retry_prompt = (
-                prompt
-                + "\\n\\nIMPORTANT OUTPUT REPAIR: Regenerate the complete project from scratch. "
-                "Your previous response did not satisfy the required project-file contract. "
-                "Return ONLY one valid JSON object exactly shaped as "
-                '{"files":{"relative/path.ext":"complete file contents"}}. '
-                "Do not use Markdown fences, comments, explanations, or trailing text. "
-                "Include a recognised entry file and every required source file."
-            )
+def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bool = False):
+    """Generate a project in bounded per-file calls to avoid whole-project response truncation."""
+    budget = max(2048, min(int(max_output_tokens or get_max_output_tokens()), 16000))
+    manifest_prompt = (
+        "Plan the requested project. Return ONLY JSON shaped as {\"files\":{\"relative/path.ext\":\"one-sentence purpose\"}}. "
+        "List the smallest complete set of files, include a recognised entry file, and keep it to at most 20 files. "
+        "No markdown or explanations.\n\nUSER REQUIREMENTS:\n" + str(prompt)[:MAX_PROJECT_CHARS]
+    )
+    manifest_raw, manifest_usage, provider, model = _request_project_json(manifest_prompt, min(budget, 2048), return_usage=True)
+
+    def parse_object(raw: str, label: str) -> dict:
+        value = (raw or "").strip()
+        fenced = re.fullmatch(r"```(?:json)?\s*([\s\S]*?)\s*```", value, re.IGNORECASE)
+        if fenced:
+            value = fenced.group(1).strip()
         try:
-            response = _request_project_json(retry_prompt, max_output_tokens, return_usage=return_usage)
-            if return_usage:
-                raw_content, usage, provider, model = response
-            else:
-                raw_content = response
-            files = validate_project_files(raw_content)
-            return (files, usage, provider, model) if return_usage else files
-        except HTTPException as exc:
-            if exc.status_code != 502:
-                raise
-            first_error = exc
-    raise HTTPException(
-        status_code=502,
-        detail="The AI repeatedly returned an invalid project structure. Try a shorter, more specific prompt.",
-    ) from first_error
+            decoder = json.JSONDecoder()
+            index = value.find("{")
+            if index < 0:
+                raise ValueError("missing object")
+            parsed, _ = decoder.raw_decode(value[index:])
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=502, detail=f"The AI returned an incomplete {label}. Please retry.") from exc
+        if not isinstance(parsed, dict):
+            raise HTTPException(status_code=502, detail=f"The AI returned an invalid {label}.")
+        return parsed
+
+    manifest = parse_object(manifest_raw, "project file plan")
+    planned = manifest.get("files")
+    if not isinstance(planned, dict) or not planned or len(planned) > 20:
+        raise HTTPException(status_code=502, detail="The AI returned an invalid project file plan. Please simplify the request.")
+    files = {}
+    usage = {key: int(manifest_usage.get(key, 0) or 0) for key in ("input_tokens", "output_tokens", "total_tokens")}
+    for path, purpose in planned.items():
+        if not isinstance(path, str) or not isinstance(purpose, str):
+            raise HTTPException(status_code=502, detail="The AI returned an invalid project file plan.")
+        escaped_path = json.dumps(path)
+        file_prompt = (
+            "Generate exactly ONE complete source file. Return ONLY JSON shaped as "
+            + "{\"files\":{" + escaped_path + ":\"complete file contents\"}}. "
+            + "No other files, placeholders, markdown, or explanations.\n\n"
+            + "USER REQUIREMENTS:\n" + str(prompt)[:12000]
+            + "\n\nFILE: " + path + "\nPURPOSE: " + purpose
+            + "\nPROJECT PLAN:\n" + json.dumps(planned, ensure_ascii=False)
+        )
+        last_error = None
+        for attempt in range(2):
+            try:
+                raw, file_usage, file_provider, file_model = _request_project_json(
+                    file_prompt + ("" if attempt == 0 else "\nRegenerate this file completely; the previous response was incomplete."),
+                    min(budget, 4096), return_usage=True
+                )
+                parsed = parse_object(raw, "file " + path)
+                returned = parsed.get("files")
+                if not isinstance(returned, dict) or set(returned) != {path} or not isinstance(returned[path], str):
+                    raise HTTPException(status_code=502, detail="The AI returned an invalid response for " + path + ".")
+                files[path] = returned[path]
+                for key in usage:
+                    usage[key] += int(file_usage.get(key, 0) or 0)
+                provider, model = file_provider, file_model
+                last_error = None
+                break
+            except HTTPException as exc:
+                last_error = exc
+                if exc.status_code != 502 or attempt == 1:
+                    raise
+        if last_error:
+            raise last_error
+
+    validated = validate_project_files(json.dumps({"files": files}, ensure_ascii=False))
+    return (validated, usage, provider, model) if return_usage else validated
