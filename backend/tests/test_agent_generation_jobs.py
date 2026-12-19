@@ -132,3 +132,24 @@ def test_autonomous_repair_worker_passes_job_id_to_engine():
 
     source = Path(__file__).resolve().parents[1].joinpath("services", "autonomous_repair_worker.py").read_text()
     assert "job_id=job_id" in source
+
+
+
+def test_autonomous_repair_checks_cancellation_before_committing_files():
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1].joinpath("routes", "ai_builder.py").read_text()
+    gate = source.index("commit_gate = await db.ai_autonomous_repair_jobs.update_one(")
+    save = source.index('await db.ai_projects.update_one(', gate)
+    assert gate < save
+    assert '"cancel_requested": {"$ne": True}' in source[gate:save]
+    assert '"stage": {"$ne": "saving"}' in source
+
+
+def test_autonomous_repair_refunds_reserved_credits_when_cancelled_after_ai():
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1].joinpath("routes", "ai_builder.py").read_text()
+    cancellation = source.index('Repair cancelled after the AI response.')
+    refund = source.rfind('_refund_ai_credits(user, repair_cost, operation_id, "Autonomous AI repair cancelled")', 0, cancellation)
+    assert refund >= 0
