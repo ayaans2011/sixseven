@@ -256,10 +256,15 @@ async def wallet(user: dict = Depends(get_current_user)):
     if _admin(user):
         return {"is_admin": True, "unlimited": True, "balance": None, "welcome_credits": 0}
     balance = await get_balance_milli(user["id"])
+    offer_row = await get_db().ai_credit_settings.find_one({"key": "topup_offer"}, {"_id": 0})
+    offer = offer_row.get("value", {}) if offer_row else {}
     return {"is_admin": False, "unlimited": False, "balance": round(balance / 1000, 3),
             "welcome_credits": 50, "token_equivalents_per_rupee": TOKEN_EQUIVALENTS_PER_RUPEE,
-            "bonus_threshold_inr": float(BONUS_THRESHOLD_INR), "bonus_rate_percent": 10,
-            "minimum_topup_inr": float(MIN_TOPUP_INR), "maximum_topup_inr": float(MAX_TOPUP_INR),
+            "bonus_threshold_inr": float(offer.get("threshold_inr", BONUS_THRESHOLD_INR)),
+            "bonus_rate_percent": float(offer.get("bonus_percent", 10)),
+            "bonus_enabled": bool(offer.get("enabled", True)),
+            "minimum_topup_inr": float(offer.get("minimum_topup_inr", MIN_TOPUP_INR)),
+            "maximum_topup_inr": float(offer.get("maximum_topup_inr", MAX_TOPUP_INR)),
             "payments_enabled": _payments_enabled()}
 
 
