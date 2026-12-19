@@ -308,18 +308,23 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
 
 
   const waitForAgentPlan = async (requestPrompt) => {
-    const { data: queued } = await api.post("/ai/agent/plan", { prompt: requestPrompt });
-    if (queued.credit_balance != null) setCreditBalance(queued.credit_balance);
-    setPlanningMessage(queued.message || "Your plan is queued.");
-    const deadline = Date.now() + 4 * 60 * 1000;
-    while (Date.now() < deadline) {
-      await new Promise((resolve) => window.setTimeout(resolve, 1500));
-      const { data: status } = await api.get(`/ai/agent/plan/${queued.job_id}`);
-      setPlanningMessage(status.message || "The AI is preparing your plan.");
-      if (status.status === "completed" && status.plan) return status.plan;
-      if (status.status === "failed") throw new Error(status.message || "The AI could not prepare this plan.");
+    setPlanning(true);
+    try {
+      const { data: queued } = await api.post("/ai/agent/plan", { prompt: requestPrompt });
+      if (queued.credit_balance != null) setCreditBalance(queued.credit_balance);
+      setPlanningMessage(queued.message || "Your plan is queued.");
+      const deadline = Date.now() + 4 * 60 * 1000;
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => window.setTimeout(resolve, 1500));
+        const { data: status } = await api.get(`/ai/agent/plan/${queued.job_id}`);
+        setPlanningMessage(status.message || "The AI is preparing your plan.");
+        if (status.status === "completed" && status.plan) return status.plan;
+        if (status.status === "failed") throw new Error(status.message || "The AI could not prepare this plan.");
+      }
+      throw new Error("Planning is taking longer than expected. Your job remains saved; please retry shortly.");
+    } finally {
+      setPlanning(false);
     }
-    throw new Error("Planning is taking longer than expected. Your job remains saved; please retry shortly.");
   };
 
   const planProject = async () => {
