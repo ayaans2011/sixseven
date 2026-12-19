@@ -314,9 +314,20 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
       if (queued.credit_balance != null) setCreditBalance(queued.credit_balance);
       setPlanningMessage(queued.message || "Your plan is queued.");
       const deadline = Date.now() + 4 * 60 * 1000;
+      let consecutivePollErrors = 0;
       while (Date.now() < deadline) {
         await new Promise((resolve) => window.setTimeout(resolve, 1500));
-        const { data: status } = await api.get(`/ai/agent/plan/${queued.job_id}`);
+        let status;
+        try {
+          const response = await api.get(`/ai/agent/plan/${queued.job_id}`);
+          status = response.data;
+          consecutivePollErrors = 0;
+        } catch (pollError) {
+          consecutivePollErrors += 1;
+          setPlanningMessage("Reconnecting to the planning job…");
+          if (consecutivePollErrors >= 5) throw pollError;
+          continue;
+        }
         setPlanningMessage(status.message || "The AI is preparing your plan.");
         if (status.status === "completed" && status.plan) return status.plan;
         if (status.status === "failed") throw new Error(status.message || "The AI could not prepare this plan.");
@@ -341,7 +352,7 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
       setPlanningMessage("");
       toast.success("Your implementation plan is ready.");
     } catch (error) {
-      toast.error(error.message || formatApiErrorDetail(error.response?.data?.detail) || "Could not create a project plan.");
+      toast.error(formatApiErrorDetail(error.response?.data?.detail) || error.message || "Could not create a project plan.");
     } finally { setPlanning(false); }
   };
 
