@@ -166,7 +166,7 @@ def test_generation_worker_persists_checkpoint_after_each_file(monkeypatch):
     assert result == "completed"
     checkpoint_updates = [
         update["$set"] for _, update in db.ai_generation_jobs.updates
-        if "checkpoint_files" in update.get("$set", {})
+        if update.get("$set", {}).get("checkpoint_files")
     ]
     assert len(checkpoint_updates) == 2
     assert checkpoint_updates[-1]["completed_files"] == 2
