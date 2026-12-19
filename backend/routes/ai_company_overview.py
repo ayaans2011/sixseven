@@ -40,6 +40,9 @@ async def company_overview(user: dict = Depends(get_current_user)):
         {"$group": {"_id": None, "customers": {"$sum": 1}, "revenue": {"$sum": "$paid"}}},
     ]).to_list(1)
     paying_customers = int(paying_pipeline[0]["customers"]) if paying_pipeline else 0
+    recent_paying_ids = await db.ai_credit_topups.distinct("user_id", {"status": "credited", "created_at": {"$gte": cutoff_iso}})
+    recent_usage_ids = await db.ai_provider_usage.distinct("user_id", {"created_at": {"$gte": cutoff_iso}})
+    active_customers_30d = len({str(x) for x in recent_paying_ids + recent_usage_ids if x})
     all_topups = await db.ai_credit_topups.aggregate([
         {"$group": {
             "_id": None,
@@ -106,6 +109,7 @@ async def company_overview(user: dict = Depends(get_current_user)):
             "registered_customers": total_customers,
             "total_accounts_including_admins": total_accounts,
             "paying_customers_all_time": paying_customers,
+            "active_ai_customers_last_30_days": active_customers_30d,
             "non_paying_customers": max(0, total_customers - paying_customers),
             "customer_count_note": "Registered accounts excluding admins; paying customers are distinct users with at least one verified AI top-up.",
         },
