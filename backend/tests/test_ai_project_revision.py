@@ -47,9 +47,12 @@ def test_agent_revision_generates_proposal_from_existing_files(monkeypatch):
     monkeypatch.setattr(ai_builder, "_reserve_ai_credits", fake_reserve)
     monkeypatch.setattr(ai_builder, "_refund_ai_credits", fake_refund)
 
-    def fake_generate(prompt, max_output_tokens=None):
+    def fake_generate(prompt, max_output_tokens=None, return_usage=False):
         captured["prompt"] = prompt
-        return {"index.html": "<html><body>Shop with pricing</body></html>"}
+        files = {"index.html": "<html><body>Shop with pricing</body></html>"}
+        if return_usage:
+            return files, {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}, "test-provider", "test-model"
+        return files
 
     monkeypatch.setattr(ai_builder, "generate_project_files", fake_generate)
 

@@ -72,7 +72,7 @@ def test_generate_project_files_retries_invalid_provider_output(monkeypatch):
         "I created your project! this is not valid JSON",
         '{"files":{"index.html":"<html><body>Recovered</body></html>"}}',
     ])
-    monkeypatch.setattr(ai_agent, "_request_project_json", lambda prompt: next(responses))
+    monkeypatch.setattr(ai_agent, "_request_project_json", lambda prompt, *args, **kwargs: next(responses))
     result = ai_agent.generate_project_files("Create a simple website with a home page.")
     assert "index.html" in result
     assert "Recovered" in result["index.html"]
@@ -133,7 +133,7 @@ def test_request_project_json_surfaces_rate_limit_without_retry(monkeypatch):
 def test_generate_project_files_does_not_relabel_rate_limit_as_invalid_structure(monkeypatch):
     import services.ai_agent as ai_agent
 
-    def rate_limited(_prompt):
+    def rate_limited(_prompt, *args, **kwargs):
         raise HTTPException(status_code=429, detail="Please wait before retrying.")
 
     monkeypatch.setattr(ai_agent, "_request_project_json", rate_limited)

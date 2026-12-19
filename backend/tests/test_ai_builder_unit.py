@@ -213,9 +213,13 @@ def test_agent_repair_returns_proposal_without_overwriting_saved_files(monkeypat
     async def fake_refund(*_args, **_kwargs): return None
     monkeypatch.setattr(ai_builder, "_reserve_ai_credits", fake_reserve)
     monkeypatch.setattr(ai_builder, "_refund_ai_credits", fake_refund)
-    monkeypatch.setattr(ai_builder, "generate_project_files", lambda prompt, max_output_tokens=None: {
-        "index.html": "<html><body>Proposed fix</body></html>"
-    })
+    def fake_generate(prompt, max_output_tokens=None, return_usage=False):
+        files = {"index.html": "<html><body>Proposed fix</body></html>"}
+        if return_usage:
+            return files, {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}, "test-provider", "test-model"
+        return files
+
+    monkeypatch.setattr(ai_builder, "generate_project_files", fake_generate)
     monkeypatch.setattr(ai_builder, "audit_log", fake_audit_log)
 
     result = asyncio.run(ai_builder.repair_agent_project(
