@@ -84,7 +84,9 @@ def test_daytona_preview_serves_static_site(monkeypatch):
     assert result["preview_url"] == "https://preview.example.test/signed"
     assert ("/workspace/zeroaxis/index.html", "<h1>Hello</h1>") in sandbox.writes
     assert any("python3 -m http.server 4173" in command for command, _ in sandbox.commands)
-    assert sandbox.lifecycle == {"timeout_seconds": 1800, "on_timeout": "delete"}
+    assert sandbox.lifecycle == {"timeout_seconds": 7200, "on_timeout": "delete"}
+    assert result["sandbox_lifetime_seconds"] == 7200
+    assert result["expires_in_seconds"] == 7200
 
 
 def test_daytona_preview_installs_dependencies_without_lifecycle_scripts(monkeypatch):
@@ -344,3 +346,25 @@ def test_frontend_root_accepts_nested_static_index():
     })
     assert root == "frontend"
     assert package_path is None
+
+
+
+def test_daytona_preview_lifetime_is_configurable_and_bounded(monkeypatch):
+    monkeypatch.setenv("DAYTONA_API_KEY", "test-key")
+    monkeypatch.setenv("ZEROAXIS_PREVIEW_LIFETIME_SECONDS", "5400")
+    sandbox = FakeSandbox()
+    install_fake_sdk(monkeypatch, sandbox)
+
+    result = daytona_preview.create_daytona_preview(
+        {"index.html": "<h1>Session</h1>"},
+        "project-custom-lifetime",
+    )
+
+    assert result["sandbox_lifetime_seconds"] == 5400
+    assert result["expires_in_seconds"] == 5400
+    assert sandbox.lifecycle == {"timeout_seconds": 5400, "on_timeout": "delete"}
+
+    monkeypatch.setenv("ZEROAXIS_PREVIEW_LIFETIME_SECONDS", "999999")
+    assert daytona_preview._preview_lifetime_seconds() == 86400
+    monkeypatch.setenv("ZEROAXIS_PREVIEW_LIFETIME_SECONDS", "1")
+    assert daytona_preview._preview_lifetime_seconds() == 900
