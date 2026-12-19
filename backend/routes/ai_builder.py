@@ -210,7 +210,6 @@ def _generate_html(prompt: str, existing_html: Optional[str] = None, max_output_
         else:
             raise HTTPException(status_code=500, detail="Unsupported AI_PROVIDER. Use 'gemini', 'aicredits', or 'openai'.")
 
-                model = fallback_body["model"]
 
         if response.status_code >= 400:
             # Log only a short provider error message and status; never log credentials or prompts.
