@@ -110,9 +110,25 @@ def test_autonomous_repair_job_routes_are_registered():
     assert "/api/ai/projects/{project_id}/autonomous-repair" in paths
     assert "/api/ai/autonomous-repair-jobs/{job_id}" in paths
     assert "/api/ai/autonomous-repair-jobs/{job_id}/cancel" in paths
+    assert "/api/ai/projects/{project_id}/autonomous-repair-jobs/latest" in paths
 
 
 def test_autonomous_repair_worker_module_imports():
     from services.autonomous_repair_worker import run_autonomous_repair_worker
 
     assert callable(run_autonomous_repair_worker)
+
+
+
+def test_autonomous_repair_engine_accepts_job_id_for_progress_tracking():
+    import inspect
+    from routes.ai_builder import _execute_autonomous_repair
+
+    assert "job_id" in inspect.signature(_execute_autonomous_repair).parameters
+
+
+def test_autonomous_repair_worker_passes_job_id_to_engine():
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1].joinpath("services", "autonomous_repair_worker.py").read_text()
+    assert "job_id=job_id" in source
