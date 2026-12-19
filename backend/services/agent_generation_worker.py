@@ -13,11 +13,31 @@ from routes.ai_credits import refund_credits
 
 logger = logging.getLogger(__name__)
 POLL_SECONDS = 2
+HEARTBEAT_SECONDS = 60
 STALE_AFTER = timedelta(minutes=10)
 
 
 def _now():
     return datetime.now(timezone.utc)
+
+
+async def _heartbeat_generation_job(db, job_id, stop_event):
+    """Keep a live generation lease fresh while a provider call is running."""
+    while not stop_event.is_set():
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=HEARTBEAT_SECONDS)
+            break
+        except asyncio.TimeoutError:
+            try:
+                await db.ai_generation_jobs.update_one(
+                    {"_id": job_id, "status": "running"},
+                    {"$set": {
+                        "updated_at": _now().isoformat(),
+                        "worker_heartbeat_at": _now().isoformat(),
+                    }},
+                )
+            except Exception:
+                logger.exception("Could not refresh generation worker lease: job_id=%s", str(job_id))
 
 
 async def process_claimed_generation_job(db, job):
@@ -62,11 +82,23 @@ async def process_claimed_generation_job(db, job):
 
             future = asyncio.run_coroutine_threadsafe(write_checkpoint(), loop)
             future.result(timeout=20)
-        files, usage, provider_name, model_name = await asyncio.to_thread(
-            generate_project_files, job["prompt"],
-            max(8192, int(job.get("max_output_tokens") or get_max_output_tokens())), True,
-            checkpoint_files, persist_checkpoint,
+        # The browser is not involved in this worker. Refresh the Mongo lease
+        # while the provider call runs so a slow generation is not mistaken for
+        # a dead worker and claimed a second time by another instance.
+        heartbeat_stop = asyncio.Event()
+        heartbeat_task = asyncio.create_task(
+            _heartbeat_generation_job(db, job_id, heartbeat_stop),
+            name=f"generation-heartbeat-{job_id}",
         )
+        try:
+            files, usage, provider_name, model_name = await asyncio.to_thread(
+                generate_project_files, job["prompt"],
+                max(8192, int(job.get("max_output_tokens") or get_max_output_tokens())), True,
+                checkpoint_files, persist_checkpoint,
+            )
+        finally:
+            heartbeat_stop.set()
+            await heartbeat_task
         from routes.ai_credits import record_ai_usage
         await record_ai_usage(
             user_id=job["user_id"], operation_id="generation:" + str(job_id),

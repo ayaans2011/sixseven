@@ -170,3 +170,38 @@ def test_generation_worker_persists_checkpoint_after_each_file(monkeypatch):
     ]
     assert len(checkpoint_updates) == 2
     assert checkpoint_updates[-1]["completed_files"] == 2
+
+
+
+def test_generation_worker_refreshes_lease_during_slow_provider_call(monkeypatch):
+    import time
+
+    db = FakeDatabase()
+    job = make_job()
+    monkeypatch.setattr(worker, "HEARTBEAT_SECONDS", 0.01)
+
+    def slow_generation(*_args):
+        time.sleep(0.06)
+        return (
+            {"index.html": "<html>done</html>"},
+            {"total_tokens": 2},
+            "mock",
+            "test",
+        )
+
+    async def record_usage(**kwargs):
+        return None
+
+    monkeypatch.setattr(worker, "generate_project_files", slow_generation)
+    monkeypatch.setattr("routes.ai_credits.record_ai_usage", record_usage)
+
+    result = asyncio.run(worker.process_claimed_generation_job(db, job))
+
+    assert result == "completed"
+    heartbeats = [
+        update["$set"]
+        for _, update in db.ai_generation_jobs.updates
+        if update.get("$set", {}).get("worker_heartbeat_at")
+    ]
+    assert heartbeats
+    assert all("updated_at" in heartbeat for heartbeat in heartbeats)
