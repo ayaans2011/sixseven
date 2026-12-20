@@ -224,15 +224,15 @@ def _generate_html(prompt: str, existing_html: Optional[str] = None, max_output_
                 provider_error = "Non-JSON provider error"
             logger.error("AI provider request failed: provider=%s model=%s status=%s message=%s", provider, model, response.status_code, str(provider_error)[:300])
             if provider == "aicredits" and response.status_code == 400:
-                raise HTTPException(status_code=502, detail="AICredits rejected the request parameters. Check that the selected model supports chat completions and the configured generation options.")
+                raise HTTPException(status_code=502, detail="The AI service could not process this request. Please try again later.")
             if provider == "aicredits" and response.status_code == 401:
-                raise HTTPException(status_code=503, detail="AICredits rejected the API key. Check AICREDITS_API_KEY in the backend environment.")
+                raise HTTPException(status_code=503, detail="The AI service is temporarily unavailable. Please try again later.")
             if provider == "aicredits" and response.status_code == 402:
-                raise HTTPException(status_code=402, detail="AICredits wallet balance or API-key budget is exhausted. Check the AICredits dashboard before retrying.")
+                raise HTTPException(status_code=402, detail="Project generation is temporarily unavailable. Please try again later.")
             if provider == "aicredits" and response.status_code == 403:
-                raise HTTPException(status_code=403, detail="This AICredits API key is not permitted to use the configured model. Check the key's allowed-model settings.")
+                raise HTTPException(status_code=403, detail="Project generation is temporarily unavailable. Please try again later.")
             if provider == "aicredits" and response.status_code == 404:
-                raise HTTPException(status_code=503, detail=f"AICredits model '{model}' is unavailable. Set AICREDITS_MODEL to an active chat model ID from https://api.aicredits.in/v1/models.")
+                raise HTTPException(status_code=503, detail=f"The AI service is temporarily unavailable. Please try again later.")
             if response.status_code == 429:
                 retry_after = response.headers.get("Retry-After", "60")
                 try:
