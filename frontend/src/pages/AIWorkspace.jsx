@@ -102,18 +102,15 @@ export function getStaticPreviewBlocker(files) {
 
 export function analyzeProjectFiles(files) {
   const entries = Object.entries(files || {});
-  const normalise = (value) => String(value || "").replace(/\\\\/g, "/").replace(/^\\.\\//, "");
+  const normalise = (value) => String(value || "").split(String.fromCharCode(92)).join("/").replace(/^[.]\/, "");
   const names = new Set(entries.map(([name]) => normalise(name)));
-  const fileMap = new Map(entries.map(([name, content]) => [normalise(name), content]));
   const findings = [];
   const htmlEntry = entries.find(([name]) => normalise(name) === "index.html")
     || entries.find(([name]) => normalise(name).endsWith("/index.html"));
-  const packageEntry = entries.find(([name]) => /(^|\\/)package\\.json$/.test(normalise(name)));
+  const packageEntry = entries.find(([name]) => /(^|\/)package[.]json$/.test(normalise(name)));
   let packageJson = null;
-  let packageRoot = "";
 
   if (packageEntry) {
-    packageRoot = normalise(packageEntry[0]).replace(/(^|\\/)package\\.json$/, "");
     try {
       packageJson = JSON.parse(String(packageEntry[1] || ""));
       if (!packageJson || typeof packageJson !== "object" || Array.isArray(packageJson)) {
@@ -144,19 +141,20 @@ export function analyzeProjectFiles(files) {
 
   if (htmlEntry) {
     const [entryPath, html] = htmlEntry;
-    const base = normalise(entryPath).includes("/")
-      ? normalise(entryPath).slice(0, normalise(entryPath).lastIndexOf("/") + 1)
+    const normalizedEntry = normalise(entryPath);
+    const base = normalizedEntry.includes("/")
+      ? normalizedEntry.slice(0, normalizedEntry.lastIndexOf("/") + 1)
       : "";
     const refs = [
-      ...Array.from(String(html || "").matchAll(/<link\\b[^>]*href=["']([^"'#]+)["'][^>]*>/gi), (match) => match[1]),
-      ...Array.from(String(html || "").matchAll(/<script\\b[^>]*src=["']([^"'#]+)["'][^>]*>/gi), (match) => match[1]),
+      ...Array.from(String(html || "").matchAll(/<link\b[^>]*href=["']([^"'#]+)["'][^>]*>/gi), (match) => match[1]),
+      ...Array.from(String(html || "").matchAll(/<script\b[^>]*src=["']([^"'#]+)["'][^>]*>/gi), (match) => match[1]),
     ];
     for (const ref of refs) {
-      if (/^(?:[a-z]+:|\\/\\/|data:|#)/i.test(ref)) {
-        findings.push({ severity: "warning", title: "External asset not included", detail: `Preview isolation may block external asset: ${ref}` });
+      if (/^(?:[a-z]+:|[/]{2}|data:|#)/i.test(ref)) {
+        findings.push({ severity: "warning", title: "External asset not included", detail: "Preview isolation may block external asset: " + ref });
         continue;
       }
-      const clean = normalise(ref.split(/[?#]/)[0]);
+      const clean = normalise(ref.split(/[?#]/)[0]).replace(/^[.][/]/, "");
       const parts = [];
       (base + clean).split("/").forEach((part) => {
         if (!part || part === ".") return;
@@ -164,27 +162,28 @@ export function analyzeProjectFiles(files) {
       });
       const resolved = parts.join("/");
       if (!names.has(resolved) && !names.has(clean)) {
-        findings.push({ severity: "error", title: "Missing local asset", detail: `The HTML references "${ref}", but that file is not in the project.` });
+        findings.push({ severity: "error", title: "Missing local asset", detail: 'The HTML references "' + ref + '", but that file is not in the project.' });
       }
     }
-    if (/<script\\b[^>]*type=["']module["']/i.test(String(html || ""))) {
+    if (/<script\b[^>]*type=["']module["']/i.test(String(html || ""))) {
       findings.push({ severity: "warning", title: "Module script needs a build runtime", detail: "The static preview does not execute JavaScript module imports or install dependencies." });
     }
-    if (/<form\\b/i.test(String(html || ""))) {
+    if (/<form\b/i.test(String(html || ""))) {
       findings.push({ severity: "warning", title: "Form submission is restricted", detail: "The isolated preview blocks form submissions and network connections. Test form behaviour in a deployed app." });
     }
   }
 
-  const sourceFiles = entries.filter(([name]) => /\\.(?:[cm]?[jt]sx?|vue|svelte)$/i.test(normalise(name)));
-  const importPattern = /\\b(?:import\\s+(?:[^"'()]*?\\s+from\\s*)?|export\\s+[^"']*?\\s+from\\s*|(?:require|import)\\s*\\(\\s*)["']([^"']+)["']/g;
+  const sourceFiles = entries.filter(([name]) => /[.](?:[cm]?[jt]sx?|vue|svelte)$/i.test(normalise(name)));
+  const importPattern = /\b(?:import\s+(?:[^"'()]*?\s+from\s*)?|export\s+[^"']*?\s+from\s*|(?:require|import)\s*\(\s*)["']([^"']+)["']/g;
   const extensions = [".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".json", ".css", ".scss", ".sass", ".vue", ".svelte"];
   const resolveLocalImport = (sourcePath, specifier) => {
     let target;
     if (specifier.startsWith("@/") || specifier.startsWith("~/")) {
       target = "src/" + specifier.slice(2);
     } else if (specifier.startsWith(".")) {
-      const dir = normalise(sourcePath).includes("/")
-        ? normalise(sourcePath).slice(0, normalise(sourcePath).lastIndexOf("/") + 1)
+      const normalizedSource = normalise(sourcePath);
+      const dir = normalizedSource.includes("/")
+        ? normalizedSource.slice(0, normalizedSource.lastIndexOf("/") + 1)
         : "";
       const stack = [];
       (dir + specifier).split("/").forEach((part) => {
@@ -196,9 +195,9 @@ export function analyzeProjectFiles(files) {
       return true;
     }
     const candidates = [target];
-    if (!/\\.[a-z0-9]+$/i.test(target)) {
+    if (!/[.][a-z0-9]+$/i.test(target)) {
       extensions.forEach((extension) => candidates.push(target + extension));
-      extensions.forEach((extension) => candidates.push(target.replace(/\\/$/, "") + "/index" + extension));
+      extensions.forEach((extension) => candidates.push(target.replace(/[/]$/, "") + "/index" + extension));
     }
     return candidates.some((candidate) => names.has(normalise(candidate)));
   };
@@ -214,17 +213,16 @@ export function analyzeProjectFiles(files) {
   ]);
   const undeclared = new Set();
   for (const [name, content] of sourceFiles) {
-    const source = String(content || "");
     importPattern.lastIndex = 0;
     let match;
-    while ((match = importPattern.exec(source))) {
+    while ((match = importPattern.exec(String(content || "")))) {
       const specifier = match[1];
       if (specifier.startsWith(".") || specifier.startsWith("@/") || specifier.startsWith("~/")) {
         if (!resolveLocalImport(name, specifier)) {
           findings.push({
             severity: "error",
             title: "Unresolved local import",
-            detail: `${name} imports "${specifier}", but no matching project file was found.`,
+            detail: name + ' imports "' + specifier + '", but no matching project file was found.',
           });
         }
         continue;
@@ -241,18 +239,18 @@ export function analyzeProjectFiles(files) {
     findings.push({
       severity: "warning",
       title: "Packages missing from package.json",
-      detail: `These imported packages are not listed in dependencies or devDependencies: ${Array.from(undeclared).sort().join(", ")}. Add them before running the build.`,
+      detail: "These imported packages are not listed in dependencies or devDependencies: " + Array.from(undeclared).sort().join(", ") + ". Add them before running the build.",
     });
   }
 
   const routerFiles = sourceFiles
-    .filter(([, content]) => /<(?:BrowserRouter|HashRouter|MemoryRouter|RouterProvider)\\b/.test(String(content || "")))
+    .filter(([, content]) => /<(?:BrowserRouter|HashRouter|MemoryRouter|RouterProvider)\b/.test(String(content || "")))
     .map(([name]) => normalise(name));
   if (routerFiles.length > 1) {
     findings.push({
       severity: "warning",
       title: "Possible duplicate React routers",
-      detail: `Router providers appear in multiple files: ${routerFiles.join(", ")}. Check that the app is wrapped by only one top-level router; nested routers commonly crash React Router.`,
+      detail: "Router providers appear in multiple files: " + routerFiles.join(", ") + ". Check that the app is wrapped by only one top-level router; nested routers commonly crash React Router.",
     });
   }
 
@@ -265,7 +263,7 @@ export function analyzeProjectFiles(files) {
   }
 
   for (const [name, content] of entries) {
-    if (!String(content || "").trim()) findings.push({ severity: "warning", title: "Empty project file", detail: `${name} is empty.` });
+    if (!String(content || "").trim()) findings.push({ severity: "warning", title: "Empty project file", detail: name + " is empty." });
   }
 
   if (!findings.length) {
