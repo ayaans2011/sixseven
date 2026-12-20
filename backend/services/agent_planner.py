@@ -161,17 +161,32 @@ def create_agent_plan(prompt: str) -> dict[str, Any]:
         # deliberately opt-in inside _request_cloudflare_fallback and requires
         # the enable flag plus account-scoped credentials.
         if response.status_code >= 400 and provider in {"aicredits", "openrouter-fallback"}:
-            cloudflare_response, cloudflare_model = _request_cloudflare_fallback(
-                prompt, system, 8192
-            )
-            if cloudflare_response is not None:
-                logging.getLogger(__name__).warning(
-                    "Planning provider backup selected: Cloudflare Workers AI model=%s",
-                    cloudflare_model,
+            logger = logging.getLogger(__name__)
+            if os.environ.get("AI_ALLOW_CLOUDFLARE_FALLBACK", "").strip().lower() in {"1", "true", "yes"}:
+                logger.warning(
+                    "Planning fallback: attempting Cloudflare after provider=%s status=%s",
+                    provider, response.status_code,
                 )
-                response = cloudflare_response
-                provider = "cloudflare-fallback"
-                model = cloudflare_model
+                cloudflare_response, cloudflare_model = _request_cloudflare_fallback(
+                    prompt, system, 8192
+                )
+                if cloudflare_response is not None and cloudflare_response.status_code < 400:
+                    response = cloudflare_response
+                    provider = "cloudflare-fallback"
+                    model = cloudflare_model
+                    logger.warning("Planning fallback succeeded: provider=Cloudflare Workers AI model=%s", model)
+                elif cloudflare_response is not None:
+                    logger.error(
+                        "Planning fallback failed: provider=Cloudflare Workers AI model=%s status=%s",
+                        cloudflare_model, cloudflare_response.status_code,
+                    )
+                else:
+                    logger.error("Planning fallback unavailable: Cloudflare credentials are missing")
+            else:
+                logger.warning(
+                    "Planning fallback skipped: Cloudflare is not enabled after provider=%s status=%s",
+                    provider, response.status_code,
+                )
 
         if response.status_code >= 400:
             if provider == "aicredits" and response.status_code == 401:
