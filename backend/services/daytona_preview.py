@@ -415,15 +415,8 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
             # A listening TCP port is not enough: verify that the app returns
             # a real HTTP response before exposing its signed preview URL.
             health_check = (
-                "python3 -c 'import sys,time,urllib.request; "
-                "url=sys.argv[1]; deadline=time.time()+35; last=None; "
-                "while time.time()<deadline:\n"
-                " try:\n"
-                "  r=urllib.request.urlopen(url,timeout=3); "
-                "  sys.exit(0 if 200 <= r.status < 400 else 2)\n"
-                " except Exception as e:\n"
-                "  last=e; time.sleep(1)\n"
-                "print(str(last)[:300],file=sys.stderr); sys.exit(1)' "
+                "curl -fsS --retry 35 --retry-connrefused --retry-delay 1 "
+                "--max-time 3 "
             )
             preview_probe = sandbox.process.run(
                 health_check + f"http://127.0.0.1:{PREVIEW_PORT}/",
