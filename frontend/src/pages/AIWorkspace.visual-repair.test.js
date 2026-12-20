@@ -1,4 +1,5 @@
 import { createVisualIterationScreenshot, createVisualRepairRequest, getStaticPreviewBlocker } from "./AIWorkspace";
+jest.mock("react-router-dom", () => ({ Link: "a" }));
 
 describe("createVisualRepairRequest", () => {
   test("builds a bounded repair request from actionable findings", () => {
