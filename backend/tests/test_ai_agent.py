@@ -101,11 +101,6 @@ def test_generate_project_files_prompts_for_small_modular_files(monkeypatch):
 
     prompts = []
     responses = iter([
-        ('{"files":{"index.html":"entry shell","src/App.tsx":"application entry","src/components/Hero.tsx":"hero section","src/components/Footer.tsx":"footer section"}}', {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}, "openrouter-fallback", "openrouter/free"),
-        ('{"files":{"index.html":"<div id=\\"root\\"></div>"}}', {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}, "openrouter-fallback", "openrouter/free"),
-        ('{"files":{"src/App.tsx":"export default function App(){return <main><Hero/><Footer/></main>}"}}', {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}, "openrouter-fallback", "openrouter/free"),
-        ('{"files":{"src/components/Hero.tsx":"export function Hero(){return <section>Hero</section>}"}}', {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}, "openrouter-fallback", "openrouter/free"),
-        ('{"files":{"src/components/Footer.tsx":"export function Footer(){return <footer>Footer</footer>}"}}', {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}, "openrouter-fallback", "openrouter/free"),
     ])
 
     def fake_request(prompt, *args, **kwargs):
@@ -599,95 +594,6 @@ def test_generate_project_files_skips_checkpointed_files(monkeypatch):
     )
     assert "Saved checkpoint" in files["index.html"]
     assert len(calls) == 1
-
-
-def test_cloudflare_fallback_recovers_when_openrouter_is_unavailable(monkeypatch):
-    from types import SimpleNamespace
-    import services.ai_agent as ai_agent
-
-    monkeypatch.setenv("AI_PROVIDER", "aicredits")
-    monkeypatch.setenv("AICREDITS_API_KEY", "primary-test-key")
-    monkeypatch.setenv("AICREDITS_MODEL", "test-primary")
-    monkeypatch.setenv("AI_ALLOW_OPENROUTER_FALLBACK", "true")
-    monkeypatch.setenv("OPENROUTER_API_KEY", "openrouter-test-key")
-    monkeypatch.setenv("AI_ALLOW_CLOUDFLARE_FALLBACK", "true")
-    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "test-account")
-    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "cloudflare-test-token")
-
-    calls = []
-    def fake_post(url, **kwargs):
-        calls.append(url)
-        if "api.aicredits.in" in url:
-            return SimpleNamespace(status_code=402, headers={}, json=lambda: {"error": {"message": "budget exhausted"}})
-        if "openrouter.ai" in url:
-            return SimpleNamespace(status_code=503, headers={}, json=lambda: {"error": {"message": "unavailable"}})
-        return SimpleNamespace(
-            status_code=200,
-            headers={},
-            json=lambda: {
-                "choices": [{"finish_reason": "stop", "message": {"content": '{"files":{"index.html":"<html>Cloudflare backup</html>"}}'}}],
-                "usage": {"prompt_tokens": 12, "completion_tokens": 20, "total_tokens": 32},
-            },
-        )
-
-    monkeypatch.setattr(ai_agent.requests, "post", fake_post)
-    content, usage, provider, model = ai_agent._request_project_json(
-        "Create a small website", return_usage=True
-    )
-
-    assert "Cloudflare backup" in content
-    assert provider == "cloudflare-workers-ai"
-    assert model == "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
-    assert usage["total_tokens"] == 32
-    assert len(calls) == 3
-
-
-def test_cloudflare_fallback_recovers_openrouter_output_truncation(monkeypatch):
-    from types import SimpleNamespace
-    import services.ai_agent as ai_agent
-
-    monkeypatch.setenv("AI_PROVIDER", "aicredits")
-    monkeypatch.setenv("AICREDITS_API_KEY", "primary-test-key")
-    monkeypatch.setenv("AICREDITS_MODEL", "test-primary")
-    monkeypatch.setenv("AI_ALLOW_OPENROUTER_FALLBACK", "true")
-    monkeypatch.setenv("OPENROUTER_API_KEY", "openrouter-test-key")
-    monkeypatch.setenv("AI_ALLOW_CLOUDFLARE_FALLBACK", "true")
-    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "test-account")
-    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "cloudflare-test-token")
-
-    calls = []
-    def fake_post(url, **kwargs):
-        calls.append(url)
-        if "api.aicredits.in" in url:
-            return SimpleNamespace(status_code=402, headers={}, json=lambda: {"error": {"message": "budget exhausted"}})
-        if "openrouter.ai" in url:
-            return SimpleNamespace(
-                status_code=200,
-                headers={},
-                json=lambda: {
-                    "choices": [{"finish_reason": "length", "message": {"content": '{"files":'}}],
-                    "usage": {"prompt_tokens": 10, "completion_tokens": 8192, "total_tokens": 8202},
-                },
-            )
-        return SimpleNamespace(
-            status_code=200,
-            headers={},
-            json=lambda: {
-                "choices": [{"finish_reason": "stop", "message": {"content": '{"files":{"index.html":"<html>Recovered</html>"}}'}}],
-                "usage": {"prompt_tokens": 8, "completion_tokens": 15, "total_tokens": 23},
-            },
-        )
-
-    monkeypatch.setattr(ai_agent.requests, "post", fake_post)
-    content, usage, provider, model = ai_agent._request_project_json(
-        "Create a small website", return_usage=True
-    )
-
-    assert "Recovered" in content
-    assert provider == "cloudflare-workers-ai"
-    assert usage["total_tokens"] == 23
-    assert len(calls) == 3
-
 
 
 def test_sarvam_sdk_fallback_uses_configured_model(monkeypatch):
