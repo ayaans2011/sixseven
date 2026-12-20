@@ -231,7 +231,37 @@ def create_agent_plan(prompt: str) -> dict[str, Any]:
             fallback_raw = fallback_payload.get("choices", [{}])[0].get("message", {}).get("content", "")
             if not fallback_raw:
                 raise HTTPException(status_code=502, detail="The backup provider returned an empty project plan.")
-            return validate_agent_plan(fallback_raw)
+            try:
+                return validate_agent_plan(fallback_raw)
+            except HTTPException:
+                # OpenRouter can return HTTP 200 with malformed or truncated JSON.
+                # Escalate once to the configured Cloudflare backup instead of
+                # returning the same generic planning failure to the user.
+                cloudflare_response, cloudflare_model = _request_cloudflare_fallback(
+                    prompt,
+                    system + " Return compact, complete JSON only. Use 3 concise steps if needed.",
+                    8192,
+                )
+                if cloudflare_response is None or cloudflare_response.status_code >= 400:
+                    logger.exception(
+                        "Planning recovery failed: OpenRouter returned an invalid plan and Cloudflare was unavailable or rejected the request"
+                    )
+                    raise HTTPException(
+                        status_code=502,
+                        detail="AI planning backups could not return a valid project plan. Please retry shortly.",
+                    )
+                logger.warning(
+                    "Planning malformed-output recovery selected: Cloudflare Workers AI model=%s",
+                    cloudflare_model,
+                )
+                cloudflare_payload = cloudflare_response.json()
+                cloudflare_raw = cloudflare_payload.get("choices", [{}])[0].get("message", {}).get("content", "")
+                if not cloudflare_raw:
+                    raise HTTPException(
+                        status_code=502,
+                        detail="The Cloudflare backup returned an empty project plan.",
+                    )
+                return validate_agent_plan(cloudflare_raw)
     except HTTPException:
         raise
     except requests.Timeout:
