@@ -497,7 +497,7 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
           const previewResult = await createLivePreview(generatedProject, data.project.files || {});
           if (previewResult?.preview_url) {
             updateAgentStep("Running browser checks", "running", "Checking the generated app in a real browser.");
-            const browserResult = await runBrowserSmokeTest(generatedProject, previewResult.preview_url);
+            const browserResult = previewResult.browser_test || null;
             if (browserResult && browserResult.status !== "passed") {
               updateAgentStep("Repairing detected issues", "running", "Browser checks found issues. Queueing bounded autonomous repair.");
               await runAutonomousRepair(generatedProject, data.project.files || {});
@@ -745,7 +745,8 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
       { label: "Installing dependencies", status: "pending", detail: "Preparing the isolated preview environment." },
       { label: "Running production build", status: "pending", detail: "Checking the framework build when a build script exists." },
       { label: "Starting live preview", status: "pending", detail: "Waiting for the app server to become ready." },
-      { label: "Automatic repair", status: "pending", detail: "Only used if the production build fails." },
+      { label: "Running browser checks", status: "pending", detail: "Checking the running app for runtime errors, broken navigation and mobile overflow." },
+      { label: "Automatic repair", status: "pending", detail: "Only used if the production build fails or autonomous build mode requests a repair." },
     ]);
     try {
       await api.put("/ai/projects/" + projectOverride.id + "/files", { files: filesOverride });
@@ -787,9 +788,24 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
       setLivePreviewUrl(data.preview_url || "");
       setBackendPreviewStatus(data.backend_status || "not_detected");
       setApiProxyStatus(data.api_proxy_status || "not_needed");
+      let browserResult = null;
+      if (data.preview_url) {
+        updateAgentStep("Running browser checks", "running", "Running Playwright Chromium checks against the isolated preview.");
+        browserResult = await runBrowserSmokeTest(projectOverride, data.preview_url);
+        if (browserResult?.status === "passed") {
+          updateAgentStep("Running browser checks", "complete", "Browser checks passed: no uncaught page errors or mobile horizontal overflow detected.");
+        } else if (browserResult) {
+          const issueCount = (browserResult.page_errors || []).length + (browserResult.console_errors || []).length;
+          updateAgentStep("Running browser checks", "warning", `Browser checks found issues (${issueCount} page/console errors). Review the browser report before publishing.`);
+        } else {
+          updateAgentStep("Running browser checks", "warning", "The preview started, but the automatic browser check could not complete. You can retry it from the preview tools.");
+        }
+      } else {
+        updateAgentStep("Running browser checks", "skipped", "No preview URL was returned.");
+      }
       await loadProjects();
-      toast.success(data.api_proxy_status === "enabled" ? "Frontend and backend are connected through /api." : "Live preview is ready. It will expire automatically.");
-      return data;
+      toast.success(data.api_proxy_status === "enabled" ? "Preview is ready; frontend and backend are connected through /api." : "Live preview is ready. Automatic browser checks have finished or reported a limitation.");
+      return { ...data, browser_test: browserResult };
     } catch (error) {
       const message = formatApiErrorDetail(error.response?.data?.detail) || "Could not build or start the live preview.";
       updateAgentStep("Starting live preview", "failed", message);
