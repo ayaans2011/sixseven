@@ -98,6 +98,59 @@ def _request_cloudflare_fallback(prompt: str, system_prompt: str, output_budget:
     return response, model
 
 
+
+def sarvam_fallback_enabled() -> bool:
+    """Sarvam is an opt-in final backup; it requires a private API key."""
+    enabled = os.environ.get("AI_ALLOW_SARVAM_FALLBACK", "").strip().lower() in {"1", "true", "yes"}
+    return bool(enabled and os.environ.get("SARVAM_API_KEY", "").strip())
+
+
+class _SarvamFallbackResponse:
+    """Small requests-like wrapper so existing provider parsing stays consistent."""
+    def __init__(self, payload: dict, status_code: int = 200):
+        self._payload = payload
+        self.status_code = status_code
+        self.headers = {}
+
+    def json(self):
+        return self._payload
+
+
+def _request_sarvam_fallback(prompt: str, system_prompt: str, output_budget: int):
+    """Call Sarvam Token Factory through its official Python SDK."""
+    if not sarvam_fallback_enabled():
+        return None, None
+    model = os.environ.get("SARVAM_MODEL", "glm5.3").strip() or "glm5.3"
+    try:
+        from sarvamai import SarvamAI
+
+        client = SarvamAI(api_subscription_key=os.environ["SARVAM_API_KEY"].strip())
+        result = client.chat.completions_v2(
+            model=model,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": prompt},
+            ],
+            max_tokens=max(1024, min(int(output_budget), 8192)),
+            reasoning_effort="none",
+        )
+        if hasattr(result, "model_dump"):
+            payload = result.model_dump()
+        elif hasattr(result, "dict"):
+            payload = result.dict()
+        else:
+            payload = result
+        if not isinstance(payload, dict):
+            raise TypeError("Sarvam SDK returned an unexpected response type")
+        logger.info("Provider fallback succeeded: provider=Sarvam model=%s", model)
+        return _SarvamFallbackResponse(payload), model
+    except Exception as exc:
+        # Never log request content, API keys, or provider response bodies.
+        logger.error("Provider fallback failed: provider=Sarvam model=%s error_type=%s",
+                     model, type(exc).__name__)
+        return _SarvamFallbackResponse({}, status_code=502), model
+
+
 ALLOWED_SUFFIXES = {".mjs", ".cjs", ".scss", ".sass", ".vue", ".svelte", ".mdx", ".prisma", ".graphql", ".gql", ".html", ".css", ".js", ".jsx", ".ts", ".tsx", ".json", ".md", ".svg", ".txt", ".py", ".toml", ".yaml", ".yml", ".xml", ".ini", ".cfg", ".go", ".java", ".kt", ".swift", ".rs", ".c", ".h", ".cpp", ".hpp", ".cs", ".php", ".rb", ".sql", ".mod", ".gradle", ".properties"}
 BLOCKED_NAMES = {".env", ".env.local", ".env.production", "id_rsa", "id_ed25519"}
 ALLOWED_FILENAMES = {"dockerfile", "makefile", "procfile", ".gitignore", ".dockerignore"}
@@ -378,6 +431,20 @@ def _request_project_json(prompt: str, max_output_tokens: int | None = None, ret
                     "Provider fallback skipped: Cloudflare is not enabled/configured after provider=%s status=%s",
                     provider, response.status_code,
                 )
+        # Sarvam is the final opt-in backup after the existing AICredits,
+        # OpenRouter and Cloudflare chain. It never replaces the configured primary.
+        if response.status_code >= 400 and sarvam_fallback_enabled():
+            logger.warning("Provider fallback: attempting Sarvam after provider=%s status=%s", provider, response.status_code)
+            sarvam_response, sarvam_model = _request_sarvam_fallback(prompt, system_prompt, output_budget)
+            if sarvam_response is not None and sarvam_response.status_code < 400:
+                response = sarvam_response
+                provider = "sarvam-fallback"
+                model = sarvam_model
+            elif sarvam_response is not None:
+                logger.error("Provider fallback failed: provider=Sarvam model=%s", sarvam_model)
+        elif response.status_code >= 400:
+            logger.info("Provider fallback skipped: Sarvam is not enabled/configured")
+
         if response.status_code >= 400:
             # Never log prompts, credentials, or provider response bodies.
             error_code = _generation_error_code(response.status_code)
