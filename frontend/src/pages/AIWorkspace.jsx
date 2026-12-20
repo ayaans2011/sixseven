@@ -102,7 +102,7 @@ export function getStaticPreviewBlocker(files) {
 
 export function analyzeProjectFiles(files) {
   const entries = Object.entries(files || {});
-  const normalise = (value) => String(value || "").split(String.fromCharCode(92)).join("/").replace(/^[.]\/, "");
+  const normalise = (value) => String(value || "").split(String.fromCharCode(92)).join("/").replace(/^[.][/]/, "");
   const names = new Set(entries.map(([name]) => normalise(name)));
   const findings = [];
   const htmlEntry = entries.find(([name]) => normalise(name) === "index.html")
