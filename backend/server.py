@@ -36,6 +36,7 @@ logger = logging.getLogger("zeroaxis")
 agent_generation_worker_task = None
 agent_plan_worker_task = None
 autonomous_repair_worker_task = None
+generation_worker_stop_event = None
 
 app = FastAPI(title="ZEROAXIS API", version="1.0")
 
@@ -171,13 +172,17 @@ async def startup():
         logger.error("OWNER_EMAIL and OWNER_PASSWORD must be configured together; owner bootstrap skipped.")
     await _seed_default_content()
     await _seed_default_services()
-    global agent_generation_worker_task, agent_plan_worker_task, autonomous_repair_worker_task
+    global agent_generation_worker_task, agent_plan_worker_task, autonomous_repair_worker_task, generation_worker_stop_event
     embedded_workers_enabled = os.environ.get("ZEROAXIS_EMBEDDED_WORKERS_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
     if embedded_workers_enabled:
         from services.agent_generation_worker import run_agent_generation_worker
         from services.agent_plan_worker import run_agent_plan_worker
         from services.autonomous_repair_worker import run_autonomous_repair_worker
-        agent_generation_worker_task = asyncio.create_task(run_agent_generation_worker(), name="agent-generation-worker")
+        generation_worker_stop_event = asyncio.Event()
+        agent_generation_worker_task = asyncio.create_task(
+            run_agent_generation_worker(generation_worker_stop_event),
+            name="agent-generation-worker",
+        )
         agent_plan_worker_task = asyncio.create_task(run_agent_plan_worker(), name="agent-plan-worker")
         autonomous_repair_worker_task = asyncio.create_task(run_autonomous_repair_worker(), name="autonomous-repair-worker")
         logger.info("Embedded AI background workers started")
@@ -188,7 +193,19 @@ async def startup():
 
 @app.on_event("shutdown")
 async def shutdown():
-    global agent_generation_worker_task, agent_plan_worker_task, autonomous_repair_worker_task
+    global agent_generation_worker_task, agent_plan_worker_task, autonomous_repair_worker_task, generation_worker_stop_event
+    if agent_generation_worker_task is not None:
+        # Stop claiming new jobs and briefly allow the active job to checkpoint.
+        if generation_worker_stop_event is not None:
+            generation_worker_stop_event.set()
+        try:
+            await asyncio.wait_for(agent_generation_worker_task, timeout=20)
+        except asyncio.TimeoutError:
+            agent_generation_worker_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await agent_generation_worker_task
+        agent_generation_worker_task = None
+        generation_worker_stop_event = None
     if agent_plan_worker_task is not None:
         agent_plan_worker_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):

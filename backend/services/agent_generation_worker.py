@@ -8,13 +8,14 @@ from pymongo import ReturnDocument
 from database import get_db
 from fastapi import HTTPException
 
-from services.ai_agent import generate_project_files, get_max_output_tokens, _generation_error_code
+from services.ai_agent import generate_project_files, get_max_output_tokens, _generation_error_code, _is_retryable_generation_error
 from routes.ai_credits import refund_credits
 
 logger = logging.getLogger(__name__)
 POLL_SECONDS = 2
 HEARTBEAT_SECONDS = 60
-STALE_AFTER = timedelta(minutes=10)
+STALE_AFTER = timedelta(minutes=3)
+MAX_AUTOMATIC_RETRIES = 1
 
 
 def _now():
@@ -141,6 +142,29 @@ async def process_claimed_generation_job(db, job):
             "Agent generation job failed: job_id=%s error_code=%s exception_type=%s",
             str(job_id), error_code, type(exc).__name__,
         )
+        retry_count = int(job.get("automatic_retry_count") or 0)
+        retryable = isinstance(exc, HTTPException) and _is_retryable_generation_error(exc)
+        if retryable and retry_count < MAX_AUTOMATIC_RETRIES:
+            # Keep the original credit reservation and saved file checkpoints.
+            # Re-queue the same Mongo job so polling and restart recovery continue.
+            await db.ai_generation_jobs.update_one(
+                {"_id": job_id, "status": "running"},
+                {"$set": {
+                    "status": "queued", "stage": "retrying",
+                    "automatic_retry_count": retry_count + 1,
+                    "message": (
+                        "An AI provider returned incomplete output. Retrying once "
+                        f"using {checkpoint_count} saved files."
+                    ),
+                    "error_code": error_code,
+                    "updated_at": _now().isoformat(),
+                }},
+            )
+            logger.warning(
+                "Re-queued generation job for one bounded recovery attempt: job_id=%s checkpoint_files=%s",
+                str(job_id), checkpoint_count,
+            )
+            return "queued"
         if job.get("credit_operation_id") and job.get("credit_cost_milli"):
             try:
                 await refund_credits(
