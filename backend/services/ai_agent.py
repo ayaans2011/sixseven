@@ -436,6 +436,20 @@ def _request_project_json(prompt: str, max_output_tokens: int | None = None, ret
         raise HTTPException(status_code=502, detail="The AI provider returned an unreadable response.") from exc
 
 
+def _recover_fenced_single_file(raw: str):
+    """Recover a complete source file when a model returns a code fence instead of JSON.
+
+    This is deliberately conservative: only one closed fenced block is accepted.
+    Unclosed/truncated output is not saved as source.
+    """
+    value = str(raw or "").strip()
+    matches = re.findall(r"```[A-Za-z0-9_+.-]*[ \\t]*\\r?\\n([\\s\\S]*?)```", value)
+    if len(matches) != 1:
+        return None
+    content = matches[0].strip("\\r\\n")
+    return content if content.strip() else None
+
+
 def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bool = False, existing_files=None, on_file_complete=None):
     """Generate a project in bounded file tasks, optionally resuming from durable checkpoints."""
     budget = max(2048, min(int(max_output_tokens or get_max_output_tokens()), 16000))
@@ -562,7 +576,20 @@ def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bo
                 )
                 for key in usage:
                     usage[key] += int(file_usage.get(key, 0) or 0)
-                parsed = parse_object(raw, "file " + path)
+                try:
+                    parsed = parse_object(raw, "file " + path)
+                except HTTPException:
+                    # Some code models return a complete fenced source file even
+                    # when they fail the required JSON envelope. Recover only one
+                    # closed code block; never accept an unclosed/truncated block.
+                    recovered_content = _recover_fenced_single_file(raw)
+                    if recovered_content is None:
+                        raise
+                    parsed = {"files": {path: recovered_content}}
+                    logger.warning(
+                        "Agent generation recovered fenced source response: provider=%s model=%s file=%s",
+                        file_provider, file_model, path,
+                    )
                 returned = parsed.get("files")
                 if not isinstance(returned, dict) or set(returned) != {path} or not isinstance(returned[path], str):
                     raise HTTPException(status_code=502, detail="The AI returned an invalid response for " + path + ".")
