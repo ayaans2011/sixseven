@@ -450,6 +450,39 @@ def _recover_fenced_single_file(raw: str):
     return content if content.strip() else None
 
 
+def _fallback_project_manifest(prompt: str):
+    """Build a small deterministic manifest when a model cannot return valid planning JSON.
+
+    This is a recovery path, not a replacement for AI planning: each file is still
+    generated from the user's full requirements by the normal per-file generation
+    pipeline. Keep the manifest deliberately small to avoid another paid planning call.
+    """
+    text = str(prompt or "").lower()
+    is_web = any(term in text for term in ("website", "web app", "web application", "e-commerce", "ecommerce", "landing page", "react", "vite", "html", "frontend"))
+    if not is_web:
+        return None
+
+    if any(term in text for term in ("react", "vite", "jsx", "tsx")):
+        return {
+            "package.json": "Vite project metadata, React dependencies, and development/build scripts.",
+            "index.html": "Small HTML shell that mounts the React application and loads the Vite entry.",
+            "src/main.jsx": "React entry point; mount the application exactly once and configure the router here.",
+            "src/App.jsx": "Application shell, route definitions, shared layout, and page composition; do not add another router provider.",
+            "src/components.jsx": "Reusable navigation, footer, buttons, cards, form controls, and shared interface components.",
+            "src/pages.jsx": "Complete page-level components and page-specific interactions for all requested routes.",
+            "src/data.js": "Structured sample content and product data used by the pages and components.",
+            "src/styles.css": "Complete responsive design system, page styling, mobile layouts, focus states, and interaction states.",
+            "README.md": "Project setup, development, and production build instructions.",
+        }
+
+    return {
+        "index.html": "Semantic HTML shell containing the complete page structure and links to local assets.",
+        "styles.css": "Complete responsive visual design, layout, typography, and interaction states.",
+        "app.js": "Client-side navigation, search, forms, and requested interactive behaviour.",
+        "README.md": "Project overview and local run instructions.",
+    }
+
+
 def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bool = False, existing_files=None, on_file_complete=None):
     """Generate a project in bounded file tasks, optionally resuming from durable checkpoints."""
     budget = max(2048, min(int(max_output_tokens or get_max_output_tokens()), 16000))
@@ -504,6 +537,17 @@ def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bo
             if exc.status_code == 429:
                 raise
             if error_code in {"output_limit_reached", "invalid_or_truncated_output"}:
+                # Do not spend another provider call asking for the same fragile
+                # manifest shape. For web projects, recover with a deterministic
+                # small file map and continue through normal per-file generation.
+                fallback_manifest = _fallback_project_manifest(prompt)
+                if fallback_manifest:
+                    planned = fallback_manifest
+                    logger.warning(
+                        "Agent generation manifest recovered with deterministic web plan: attempt=%s files=%s error_code=%s",
+                        plan_attempt + 1, len(planned), error_code,
+                    )
+                    break
                 if plan_attempt == 0:
                     manifest_prompt += (
                         "\\n\\nCOMPACT MANIFEST RECOVERY: Return a concise JSON object only. "
@@ -536,6 +580,15 @@ def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bo
             if not _is_retryable_generation_error(exc):
                 raise
             last_plan_error = exc
+            fallback_manifest = _fallback_project_manifest(prompt)
+            if fallback_manifest:
+                planned = fallback_manifest
+                last_plan_error = None
+                logger.warning(
+                    "Agent generation manifest recovered with deterministic web plan: attempt=%s files=%s error_code=%s",
+                    plan_attempt + 1, len(planned), _generation_error_code(exc.status_code, exc.detail),
+                )
+                break
             if plan_attempt == 1:
                 break
     if planned is None:
