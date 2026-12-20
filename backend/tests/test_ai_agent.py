@@ -8,9 +8,9 @@ from services.ai_agent import validate_project_files
 def test_validate_project_files_repairs_literal_newlines_inside_json_strings():
     from services.ai_agent import validate_project_files
 
-    raw = '{"files":{"index.html":"<html>
+    raw = """{"files":{"index.html":"<html>
 <body>hello</body>
-</html>"}}'
+</html>"}}"""
     result = validate_project_files(raw)
     assert result["index.html"] == "<html>\n<body>hello</body>\n</html>"
 
