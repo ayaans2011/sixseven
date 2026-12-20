@@ -8,7 +8,7 @@ from pymongo import ReturnDocument
 from database import get_db
 from fastapi import HTTPException
 
-from services.ai_agent import generate_project_files, get_max_output_tokens, _generation_error_code
+from services.ai_agent import generate_project_files, get_max_output_tokens, _generation_error_code, _is_retryable_generation_error
 from routes.ai_credits import refund_credits
 
 logger = logging.getLogger(__name__)
