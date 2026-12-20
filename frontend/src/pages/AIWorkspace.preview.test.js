@@ -1,4 +1,4 @@
-import { analyzeProjectFiles, makeStaticPreview } from "./AIWorkspace";
+import { analyzeProjectFiles, getStaticPreviewBlocker, makeStaticPreview } from "./AIWorkspace";
 jest.mock("react-router-dom", () => ({ Link: "a" }));
 
 describe("makeStaticPreview", () => {
@@ -61,5 +61,29 @@ describe("analyzeProjectFiles", () => {
       "src/main.jsx": 'import React from "react"; import { motion } from "framer-motion";',
     });
     expect(report.findings.some((item) => item.title === "Packages missing from package.json" && item.detail.includes("framer-motion"))).toBe(true);
+  });
+});
+
+
+describe("getStaticPreviewBlocker", () => {
+  test("directs JavaScript module projects to the live framework preview", () => {
+    const message = getStaticPreviewBlocker({
+      "index.html": '<html><body><script type="module" src="/src/main.jsx"></script></body></html>',
+      "package.json": JSON.stringify({ scripts: { dev: "vite", build: "vite build" } }),
+      "src/main.jsx": "createRoot(document.getElementById('root')).render(<App />);",
+    });
+
+    expect(message).toContain("Select Run live preview");
+    expect(message).toContain("isolated sandbox");
+    expect(message).not.toContain("current preview only supports static HTML");
+  });
+
+  test("keeps a clear instruction for projects without an HTML entry file", () => {
+    const message = getStaticPreviewBlocker({
+      "package.json": JSON.stringify({ scripts: { dev: "vite" } }),
+      "src/main.jsx": "export default function App() { return null; }",
+    });
+
+    expect(message).toContain("Select Run live preview");
   });
 });
