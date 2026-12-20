@@ -394,6 +394,28 @@ def _request_project_json(prompt: str, max_output_tokens: int | None = None, ret
                      "total_tokens": int(usage_data.get("total_tokens", 0) or 0)}
         if not usage["total_tokens"]:
             usage["total_tokens"] = usage["input_tokens"] + usage["output_tokens"]
+        if finish_reason == "length" and provider != "sarvam-fallback" and sarvam_fallback_enabled():
+            logger.warning("Primary provider output was truncated; trying Sarvam model=%s", os.environ.get("SARVAM_MODEL", "glm5.3"))
+            sarvam_response, sarvam_model = _request_sarvam_fallback(prompt, system_prompt, output_budget)
+            if sarvam_response is not None and sarvam_response.status_code < 400:
+                sarvam_payload = sarvam_response.json()
+                sarvam_choices = sarvam_payload.get("choices") or []
+                sarvam_choice = sarvam_choices[0] if sarvam_choices and isinstance(sarvam_choices[0], dict) else {}
+                sarvam_message = sarvam_choice.get("message") or {}
+                content = sarvam_message.get("content", "")
+                finish_reason = sarvam_choice.get("finish_reason")
+                sarvam_usage = sarvam_payload.get("usage") or {}
+                usage = {
+                    "input_tokens": int(sarvam_usage.get("prompt_tokens", 0) or 0),
+                    "output_tokens": int(sarvam_usage.get("completion_tokens", 0) or 0),
+                    "total_tokens": int(sarvam_usage.get("total_tokens", 0) or 0),
+                }
+                if not usage["total_tokens"]:
+                    usage["total_tokens"] = usage["input_tokens"] + usage["output_tokens"]
+                provider = "sarvam-fallback"
+                model = sarvam_model
+            else:
+                logger.error("Sarvam could not recover truncated output: model=%s", sarvam_model)
         if finish_reason == "length":
             logger.warning("Agent provider output truncated: provider=%s model=%s finish_reason=%s output_tokens=%s output_budget=%s", provider, model, finish_reason, usage["output_tokens"], output_budget)
             raise HTTPException(status_code=502, detail="The AI response reached its output limit before the project was complete. The configured token ceiling was reached; use a smaller project request or a model with a larger output limit.")
