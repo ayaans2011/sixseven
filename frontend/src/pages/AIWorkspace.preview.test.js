@@ -1,4 +1,5 @@
 import { analyzeProjectFiles, makeStaticPreview } from "./AIWorkspace";
+jest.mock("react-router-dom", () => ({ Link: "a" }));
 
 describe("makeStaticPreview", () => {
   test("allows only the isolated preview base URL", () => {
