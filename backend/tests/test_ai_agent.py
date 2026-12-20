@@ -96,6 +96,35 @@ def test_generate_project_files_retries_invalid_provider_output(monkeypatch):
 
 
 
+def test_generate_project_files_recovers_one_complete_fenced_source_file(monkeypatch):
+    import services.ai_agent as ai_agent
+
+    usage = {"input_tokens": 3, "output_tokens": 4, "total_tokens": 7}
+    responses = iter([
+        ('{"files":{"index.html":"HTML entry","src/components/icons.jsx":"Icon components"}}', usage, "sarvam-fallback", "glm5.3"),
+        ('{"files":{"index.html":"<!doctype html><html><body>App</body></html>"}}', usage, "sarvam-fallback", "glm5.3"),
+        ("\`\`\`jsx\\nexport function HomeIcon(){ return <svg aria-hidden='true' />; }\\n\`\`\`", usage, "sarvam-fallback", "glm5.3"),
+    ])
+    monkeypatch.setattr(
+        ai_agent,
+        "_request_project_json",
+        lambda prompt, *args, **kwargs: next(responses),
+    )
+
+    result = ai_agent.generate_project_files("Create a simple website with a reusable home icon.")
+
+    assert "index.html" in result
+    assert "src/components/icons.jsx" in result
+    assert "export function HomeIcon" in result["src/components/icons.jsx"]
+
+
+def test_fenced_source_recovery_rejects_unclosed_or_multiple_blocks():
+    from services.ai_agent import _recover_fenced_single_file
+
+    assert _recover_fenced_single_file("\`\`\`jsx\\nexport default 1;") is None
+    assert _recover_fenced_single_file("\`\`\`js\\nconst a=1;\\n\`\`\` and \`\`\`js\\nconst b=2;\\n\`\`\`") is None
+
+
 def test_generate_project_files_prompts_for_small_modular_files(monkeypatch):
     import services.ai_agent as ai_agent
 
