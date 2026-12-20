@@ -687,3 +687,47 @@ def test_cloudflare_fallback_recovers_openrouter_output_truncation(monkeypatch):
     assert provider == "cloudflare-workers-ai"
     assert usage["total_tokens"] == 23
     assert len(calls) == 3
+
+
+
+def test_sarvam_sdk_fallback_uses_configured_model(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    import services.ai_agent as ai_agent
+
+    monkeypatch.setenv("AI_ALLOW_SARVAM_FALLBACK", "true")
+    monkeypatch.setenv("SARVAM_API_KEY", "sarvam-test-key")
+    monkeypatch.setenv("SARVAM_MODEL", "glm5.3")
+    captured = {}
+
+    class FakeSarvamAI:
+        def __init__(self, api_subscription_key):
+            captured["key"] = api_subscription_key
+            self.chat = SimpleNamespace(completions_v2=self.complete)
+
+        def complete(self, **kwargs):
+            captured["request"] = kwargs
+            return SimpleNamespace(model_dump=lambda: {
+                "choices": [{"message": {"content": '{"files":{"index.html":"<html>Sarvam</html>"}}'}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5},
+            })
+
+    monkeypatch.setitem(sys.modules, "sarvamai", SimpleNamespace(SarvamAI=FakeSarvamAI))
+    response, model = ai_agent._request_sarvam_fallback("Build a site", "Return JSON", 6000)
+
+    assert response.status_code == 200
+    assert response.json()["choices"][0]["message"]["content"].startswith('{"files"')
+    assert model == "glm5.3"
+    assert captured["key"] == "sarvam-test-key"
+    assert captured["request"]["max_tokens"] == 6000
+    assert captured["request"]["reasoning_effort"] == "none"
+
+
+def test_sarvam_fallback_is_opt_in_and_requires_key(monkeypatch):
+    import services.ai_agent as ai_agent
+
+    monkeypatch.delenv("AI_ALLOW_SARVAM_FALLBACK", raising=False)
+    monkeypatch.delenv("SARVAM_API_KEY", raising=False)
+    assert ai_agent.sarvam_fallback_enabled() is False
+    monkeypatch.setenv("AI_ALLOW_SARVAM_FALLBACK", "true")
+    assert ai_agent.sarvam_fallback_enabled() is False
