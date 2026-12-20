@@ -1,4 +1,5 @@
 import { analyzeProjectFiles } from "./AIWorkspace";
+jest.mock("react-router-dom", () => ({ Link: "a" }));
 
 describe("analyzeProjectFiles", () => {
   test("detects missing local assets", () => {
@@ -25,7 +26,7 @@ describe("analyzeProjectFiles", () => {
       "src/App.jsx": "export default function App() { return null; }",
     });
     expect(report.hasHtmlEntry).toBe(false);
-    expect(report.findings[0].detail).toContain("does not run framework build tools");
+    expect(report.findings[0].detail).toContain("needs its framework build and runtime");
   });
 
   test("warns about restricted module scripts and forms", () => {

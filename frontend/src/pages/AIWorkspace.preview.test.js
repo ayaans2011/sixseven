@@ -1,4 +1,5 @@
-import { makeStaticPreview } from "./AIWorkspace";
+import { analyzeProjectFiles, makeStaticPreview } from "./AIWorkspace";
+jest.mock("react-router-dom", () => ({ Link: "a" }));
 
 describe("makeStaticPreview", () => {
   test("allows only the isolated preview base URL", () => {
@@ -22,5 +23,43 @@ describe("makeStaticPreview", () => {
     expect(html).toContain("window.previewReady = true;");
     expect(html).toContain("connect-src 'none'");
     expect(html).not.toContain('src="./app.js"');
+  });
+});
+
+describe("analyzeProjectFiles", () => {
+  test("detects missing local imports before a build is attempted", () => {
+    const report = analyzeProjectFiles({
+      "package.json": JSON.stringify({ scripts: { build: "vite build" }, dependencies: { react: "19.0.0" } }),
+      "src/main.jsx": 'import App from "./App"; import "./missing.css";',
+      "src/App.jsx": "export default function App() { return <main />; }",
+    });
+    expect(report.errorCount).toBe(1);
+    expect(report.findings.some((item) => item.title === "Unresolved local import" && item.detail.includes("./missing.css"))).toBe(true);
+  });
+
+  test("warns when React router providers are declared in multiple source files", () => {
+    const report = analyzeProjectFiles({
+      "package.json": JSON.stringify({ scripts: { build: "vite build" }, dependencies: { react: "19.0.0", "react-router-dom": "7.0.0" } }),
+      "src/main.jsx": 'import { BrowserRouter } from "react-router-dom"; export default () => <BrowserRouter />;',
+      "src/App.jsx": 'import { BrowserRouter } from "react-router-dom"; export default () => <BrowserRouter />;',
+    });
+    expect(report.findings.some((item) => item.title === "Possible duplicate React routers")).toBe(true);
+  });
+
+  test("reports malformed package manifests as errors", () => {
+    const report = analyzeProjectFiles({
+      "package.json": "{ invalid json",
+      "src/main.jsx": "export default 1;",
+    });
+    expect(report.errorCount).toBeGreaterThan(0);
+    expect(report.findings.some((item) => item.title === "Invalid package.json")).toBe(true);
+  });
+
+  test("warns about imported packages missing from the manifest", () => {
+    const report = analyzeProjectFiles({
+      "package.json": JSON.stringify({ scripts: { build: "vite build" }, dependencies: { react: "19.0.0" } }),
+      "src/main.jsx": 'import React from "react"; import { motion } from "framer-motion";',
+    });
+    expect(report.findings.some((item) => item.title === "Packages missing from package.json" && item.detail.includes("framer-motion"))).toBe(true);
   });
 });
