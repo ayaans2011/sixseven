@@ -228,6 +228,33 @@ npm --version
     return f"export PATH={NODE_RUNTIME_DIR}/bin:$PATH"
 
 
+
+def _frontend_server_command(
+    scripts: dict[str, Any],
+    node_path_prefix: str,
+    port: int,
+    build_status: str,
+) -> str:
+    """Choose a supported project script instead of assuming every app has Vite's dev script."""
+    if "dev" in scripts:
+        return (
+            f"{node_path_prefix} && npm run dev -- "
+            f"--host 0.0.0.0 --port {port} --strictPort"
+        )
+    if "start" in scripts:
+        # HOST/PORT are understood by common React, Next.js and Node web servers.
+        return f"{node_path_prefix} && HOST=0.0.0.0 PORT={port} npm start"
+    if "preview" in scripts and build_status == "passed":
+        return (
+            f"{node_path_prefix} && npm run preview -- "
+            f"--host 0.0.0.0 --port {port} --strictPort"
+        )
+    raise DaytonaPreviewError(
+        "The project has no supported web start script. Add a 'dev' or 'start' "
+        "script, or provide both 'build' and 'preview' scripts in package.json."
+    )
+
+
 def _result_exit_code(result: Any) -> int | None:
     return getattr(result, "exit_code", None)
 
@@ -336,7 +363,12 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
             backend_enabled = bool(backend_module and backend_requirements)
             frontend_port = FRONTEND_UPSTREAM_PORT if backend_enabled else PREVIEW_PORT
             if server_kind == "npm":
-                server_command = f"{node_path_prefix} && npm run dev -- --host 0.0.0.0 --port {frontend_port} --strictPort"
+                server_command = _frontend_server_command(
+                    scripts,
+                    node_path_prefix,
+                    frontend_port,
+                    build_status,
+                )
             else:
                 server_command = f"python3 -m http.server {frontend_port} --bind 0.0.0.0"
             if backend_enabled:
