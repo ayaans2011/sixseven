@@ -344,46 +344,6 @@ def _request_project_json(prompt: str, max_output_tokens: int | None = None, ret
             logger.warning("Sarvam fallback skipped: not enabled or API key missing")
 
         if response.status_code >= 400:
-            if cloudflare_fallback_enabled():
-                logger.warning(
-                    "Provider fallback: attempting Cloudflare Workers AI after provider=%s status=%s",
-                    provider, response.status_code,
-                )
-                cloudflare_response, cloudflare_model = _request_cloudflare_fallback(
-                    prompt, system_prompt, output_budget
-                )
-                if cloudflare_response is not None and cloudflare_response.status_code < 400:
-                    response = cloudflare_response
-                    provider = "cloudflare-workers-ai"
-                    model = cloudflare_model
-                    logger.warning("Provider fallback succeeded: provider=cloudflare-workers-ai model=%s", model)
-                elif cloudflare_response is not None:
-                    logger.error(
-                        "Provider fallback failed: provider=cloudflare-workers-ai model=%s status=%s",
-                        cloudflare_model, cloudflare_response.status_code,
-                    )
-                else:
-                    logger.error("Provider fallback skipped: Cloudflare credentials or enable flag are missing")
-            else:
-                logger.warning(
-                    "Provider fallback skipped: Cloudflare is not enabled/configured after provider=%s status=%s",
-                    provider, response.status_code,
-                )
-        # Sarvam is the final opt-in backup after the existing AICredits,
-        # OpenRouter and Cloudflare chain. It never replaces the configured primary.
-        if response.status_code >= 400 and sarvam_fallback_enabled():
-            logger.warning("Provider fallback: attempting Sarvam after provider=%s status=%s", provider, response.status_code)
-            sarvam_response, sarvam_model = _request_sarvam_fallback(prompt, system_prompt, output_budget)
-            if sarvam_response is not None and sarvam_response.status_code < 400:
-                response = sarvam_response
-                provider = "sarvam-fallback"
-                model = sarvam_model
-            elif sarvam_response is not None:
-                logger.error("Provider fallback failed: provider=Sarvam model=%s", sarvam_model)
-        elif response.status_code >= 400:
-            logger.info("Provider fallback skipped: Sarvam is not enabled/configured")
-
-        if response.status_code >= 400:
             # Never log prompts, credentials, or provider response bodies.
             error_code = _generation_error_code(response.status_code)
             logger.error("Agent provider request failed: provider=%s model=%s status=%s error_code=%s output_budget=%s",
