@@ -103,6 +103,61 @@ BLOCKED_NAMES = {".env", ".env.local", ".env.production", "id_rsa", "id_ed25519"
 ALLOWED_FILENAMES = {"dockerfile", "makefile", "procfile", ".gitignore", ".dockerignore"}
 
 
+def _parse_json_object(raw: str):
+    """Decode provider JSON, repairing literal control characters inside strings.
+
+    Some code models emit source-code newlines/tabs directly inside JSON string
+    values instead of escaping them. JSON forbids those raw control characters.
+    This scanner changes only control characters while inside quoted strings;
+    it leaves quotes, backslashes, and all other content untouched. If the
+    response is genuinely truncated or structurally malformed, decoding still
+    fails and the bounded regeneration path handles it.
+    """
+    value = (raw or "").strip()
+    start = value.find("{")
+    if start < 0:
+        raise ValueError("No JSON object found")
+    candidate = value[start:]
+
+    def decode(text):
+        decoder = json.JSONDecoder()
+        parsed, _ = decoder.raw_decode(text)
+        return parsed
+
+    try:
+        return decode(candidate)
+    except json.JSONDecodeError as original_error:
+        repaired = []
+        in_string = False
+        escaped = False
+        for char in candidate:
+            code = ord(char)
+            if in_string and code < 0x20:
+                if char == "\n":
+                    repaired.append("\\n")
+                elif char == "\r":
+                    repaired.append("\\r")
+                elif char == "\t":
+                    repaired.append("\\t")
+                else:
+                    repaired.append("\\u%04x" % code)
+                continue
+            repaired.append(char)
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == '"':
+                    in_string = False
+            elif char == '"':
+                in_string = True
+        try:
+            return decode("".join(repaired))
+        except (json.JSONDecodeError, TypeError, ValueError):
+            raise original_error
+
+
 def validate_project_files(raw: str) -> Dict[str, str]:
     """Parse and validate the model's JSON file map without trusting its paths."""
     value = (raw or "").strip()
@@ -112,11 +167,7 @@ def validate_project_files(raw: str) -> Dict[str, str]:
     try:
         # Accept a valid JSON object even if a provider adds a short preamble.
         # The file map is still validated below before it can be stored.
-        decoder = json.JSONDecoder()
-        start = value.find("{")
-        if start < 0:
-            raise ValueError("No JSON object found")
-        payload, _ = decoder.raw_decode(value[start:])
+        payload = _parse_json_object(value)
     except (TypeError, ValueError):
         raise HTTPException(status_code=502, detail="The AI returned malformed project JSON. Please try again.")
     if not isinstance(payload, dict) or not isinstance(payload.get("files"), dict):
@@ -418,11 +469,7 @@ def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bo
         if fenced:
             value = fenced.group(1).strip()
         try:
-            decoder = json.JSONDecoder()
-            index = value.find("{")
-            if index < 0:
-                raise ValueError("missing object")
-            parsed, _ = decoder.raw_decode(value[index:])
+            parsed = _parse_json_object(value)
         except (TypeError, ValueError) as exc:
             raise HTTPException(status_code=502, detail=f"The AI returned an incomplete {label}. Please retry.") from exc
         if not isinstance(parsed, dict):
@@ -519,13 +566,16 @@ def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bo
         for attempt in range(2):
             file_provider, file_model = provider, model
             try:
-                # A complete source file often needs substantially more than 4K
-                # output tokens. Start with 8K and escalate the retry to the
-                # configured (hard-capped) budget instead of repeating the same
-                # too-small limit.
-                file_budget = min(budget, 8192) if attempt == 0 else budget
+                # The manifest requests focused files of roughly 1,500 tokens.
+                # Start with a smaller budget and escalate only when needed.
+                file_budget = min(budget, 4096) if attempt == 0 else budget
                 raw, file_usage, file_provider, file_model = _request_project_json(
-                    file_prompt + ("" if attempt == 0 else "\nRegenerate this file completely. Return the entire file, not a shortened version. Keep the implementation concise but complete; the previous response was incomplete."),
+                    file_prompt + ("" if attempt == 0 else (
+                        "\nREPAIR THE PREVIOUS RESPONSE: Return exactly one valid JSON object. "
+                        "Every file-content newline, tab, carriage return, quote, and backslash MUST be JSON-escaped. "
+                        "Never put literal line breaks inside a JSON string. Keep this file concise; "
+                        "include all required imports and complete behavior, and do not truncate it."
+                    )),
                     file_budget, return_usage=True
                 )
                 for key in usage:
