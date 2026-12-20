@@ -89,7 +89,7 @@ def _request_sarvam_fallback(prompt: str, system_prompt: str, output_budget: int
                 {"role": "user", "content": prompt},
             ],
             max_tokens=max(1024, min(int(output_budget), 8192)),
-            reasoning_effort="none",
+            reasoning_effort="low",
         )
         if hasattr(result, "model_dump"):
             payload = result.model_dump()
