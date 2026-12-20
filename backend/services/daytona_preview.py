@@ -306,7 +306,18 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
             frontend_cwd = f"{PREVIEW_ROOT}/{frontend_root}" if frontend_root else PREVIEW_ROOT
             package_json = files.get(package_json_path) if package_json_path else None
             build_status = "not_applicable"
+            scripts = {}
             if package_json:
+                # Validate the manifest before contacting npm or installing packages.
+                try:
+                    package_data = json.loads(package_json)
+                except (TypeError, ValueError):
+                    raise DaytonaPreviewError("The project's package.json is not valid JSON.")
+                if not isinstance(package_data, dict):
+                    raise DaytonaPreviewError("The project's package.json must contain a JSON object.")
+                scripts = package_data.get("scripts") or {}
+                if not isinstance(scripts, dict):
+                    raise DaytonaPreviewError("The project's package.json scripts field must be an object.")
                 node_path_prefix = _ensure_node_runtime(sandbox, frontend_cwd)
                 # Lifecycle scripts are disabled during dependency installation.
                 install = sandbox.process.run(
@@ -318,15 +329,6 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
                 if _result_exit_code(install) != 0:
                     detail = (getattr(install, "stderr", "") or getattr(install, "output", "") or "")[:1200]
                     raise DaytonaPreviewError(f"Dependencies could not be installed: {detail}")
-                try:
-                    package_data = json.loads(package_json)
-                except (TypeError, ValueError):
-                    raise DaytonaPreviewError("The project's package.json is not valid JSON.")
-                if not isinstance(package_data, dict):
-                    raise DaytonaPreviewError("The project's package.json must contain a JSON object.")
-                scripts = package_data.get("scripts") or {}
-                if not isinstance(scripts, dict):
-                    raise DaytonaPreviewError("The project's package.json scripts field must be an object.")
                 build_script = scripts.get("build")
                 if build_script:
                     build = sandbox.process.run(
@@ -410,16 +412,34 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
                     name="zeroaxis-gateway",
                 )
 
-            ready = False
-            for _ in range(30):
-                gateway_ready = sandbox.ports.is_in_use(PREVIEW_PORT)
-                frontend_ready = not backend_enabled or sandbox.ports.is_in_use(FRONTEND_UPSTREAM_PORT)
-                if gateway_ready and frontend_ready:
-                    ready = True
-                    break
-                time.sleep(1)
-            if not ready:
-                raise DaytonaPreviewError("The preview server did not become ready in time.")
+            # A listening TCP port is not enough: verify that the app returns
+            # a real HTTP response before exposing its signed preview URL.
+            health_check = (
+                "curl -fsS --retry 35 --retry-connrefused --retry-delay 1 "
+                "--max-time 3 "
+            )
+            preview_probe = sandbox.process.run(
+                health_check + f"http://127.0.0.1:{PREVIEW_PORT}/",
+                cwd=PREVIEW_ROOT,
+                timeout=45,
+                execution_timeout=45,
+            )
+            if _result_exit_code(preview_probe) != 0:
+                raise DaytonaPreviewError(
+                    "The preview process started but did not return a usable HTTP page. "
+                    "Check the frontend start command, build output and browser logs."
+                )
+            if backend_enabled:
+                backend_probe = sandbox.process.run(
+                    health_check + f"http://127.0.0.1:{BACKEND_PORT}/openapi.json",
+                    cwd=PREVIEW_ROOT,
+                    timeout=45,
+                    execution_timeout=45,
+                )
+                if _result_exit_code(backend_probe) != 0:
+                    raise DaytonaPreviewError(
+                        "The frontend is reachable, but the FastAPI backend did not return its OpenAPI health document."
+                    )
 
             # Automatically delete the sandbox after a short fixed lifetime.
             sandbox.update_lifecycle_policy(
