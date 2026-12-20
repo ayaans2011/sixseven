@@ -637,3 +637,49 @@ def test_sarvam_fallback_is_opt_in_and_requires_key(monkeypatch):
     assert ai_agent.sarvam_fallback_enabled() is False
     monkeypatch.setenv("AI_ALLOW_SARVAM_FALLBACK", "true")
     assert ai_agent.sarvam_fallback_enabled() is False
+
+
+def test_aicredits_rate_limit_falls_back_to_sarvam(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    import services.ai_agent as ai_agent
+
+    monkeypatch.setenv("AI_PROVIDER", "aicredits")
+    monkeypatch.setenv("AICREDITS_API_KEY", "primary-test-key")
+    monkeypatch.setenv("AICREDITS_MODEL", "test-primary")
+    monkeypatch.setenv("AI_ALLOW_SARVAM_FALLBACK", "true")
+    monkeypatch.setenv("SARVAM_API_KEY", "sarvam-test-key")
+    monkeypatch.setenv("SARVAM_MODEL", "glm5.3")
+
+    monkeypatch.setattr(
+        ai_agent.requests,
+        "post",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            status_code=429, headers={"Retry-After": "1"},
+            json=lambda: {"error": {"message": "rate limited"}},
+        ),
+    )
+
+    class FakeSarvamAI:
+        def __init__(self, api_subscription_key):
+            assert api_subscription_key == "sarvam-test-key"
+            self.chat = SimpleNamespace(completions_v2=self.complete)
+
+        def complete(self, **kwargs):
+            return SimpleNamespace(model_dump=lambda: {
+                "choices": [{
+                    "finish_reason": "stop",
+                    "message": {"content": '{"files":{"index.html":"<html>Sarvam recovered</html>"}}'},
+                }],
+                "usage": {"prompt_tokens": 3, "completion_tokens": 5, "total_tokens": 8},
+            })
+
+    monkeypatch.setitem(sys.modules, "sarvamai", SimpleNamespace(SarvamAI=FakeSarvamAI))
+    content, usage, provider, model = ai_agent._request_project_json(
+        "Create a small website", return_usage=True
+    )
+
+    assert "Sarvam recovered" in content
+    assert provider == "sarvam-fallback"
+    assert model == "glm5.3"
+    assert usage["total_tokens"] == 8
