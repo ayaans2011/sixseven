@@ -368,3 +368,36 @@ def test_daytona_preview_lifetime_is_configurable_and_bounded(monkeypatch):
     assert daytona_preview._preview_lifetime_seconds() == 86400
     monkeypatch.setenv("ZEROAXIS_PREVIEW_LIFETIME_SECONDS", "1")
     assert daytona_preview._preview_lifetime_seconds() == 900
+
+
+
+def test_frontend_server_command_supports_start_script_without_dev():
+    command = daytona_preview._frontend_server_command(
+        {"start": "react-scripts start"},
+        "export PATH=/tmp/node/bin:$PATH",
+        4173,
+        "passed",
+    )
+    assert "npm start" in command
+    assert "HOST=0.0.0.0 PORT=4173" in command
+
+
+def test_frontend_server_command_uses_preview_when_only_preview_script_exists():
+    command = daytona_preview._frontend_server_command(
+        {"build": "vite build", "preview": "vite preview"},
+        "export PATH=/tmp/node/bin:$PATH",
+        4174,
+        "passed",
+    )
+    assert "npm run preview" in command
+    assert "--host 0.0.0.0 --port 4174" in command
+
+
+def test_frontend_server_command_rejects_project_without_start_script():
+    with pytest.raises(daytona_preview.DaytonaPreviewError, match="no supported web start script"):
+        daytona_preview._frontend_server_command(
+            {"build": "vite build"},
+            "export PATH=/tmp/node/bin:$PATH",
+            4173,
+            "passed",
+        )
