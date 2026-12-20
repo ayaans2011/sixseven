@@ -37,13 +37,14 @@ describe("createVisualRepairRequest", () => {
 });
 
 describe("getStaticPreviewBlocker", () => {
-  test("explains why module-based framework projects cannot use the static preview", () => {
+  test("directs module-based framework projects to the live preview", () => {
     const blocker = getStaticPreviewBlocker({
       "index.html": '<div id="root"></div><script type="module" src="/src/main.jsx"></script>',
       "src/main.jsx": "createRoot(document.getElementById('root')).render(<App />);",
     });
     expect(blocker).toContain("JavaScript modules");
-    expect(blocker).toContain("cannot run a framework build");
+    expect(blocker).toContain("Select Run live preview");
+    expect(blocker).toContain("isolated sandbox");
   });
 
   test("allows a plain static HTML page to use the preview", () => {
