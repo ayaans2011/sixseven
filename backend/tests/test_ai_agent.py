@@ -631,7 +631,7 @@ def test_sarvam_sdk_fallback_uses_configured_model(monkeypatch):
     assert model == "glm5.3"
     assert captured["key"] == "sarvam-test-key"
     assert captured["request"]["max_tokens"] == 6000
-    assert captured["request"]["reasoning_effort"] == "none"
+    assert captured["request"]["reasoning_effort"] == "low"
 
 
 def test_sarvam_fallback_is_opt_in_and_requires_key(monkeypatch):
