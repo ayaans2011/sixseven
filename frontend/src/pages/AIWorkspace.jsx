@@ -95,7 +95,7 @@ export function getStaticPreviewBlocker(files) {
   }
   const html = String(entry[1] || "").toLowerCase();
   if (html.includes('type="module"') || html.includes("type='module'")) {
-    return "This project uses JavaScript modules (for example, a Vite or React entry point). ZEROAXIS can edit and export these source files, but its current preview only supports static HTML and cannot run a framework build. The preview was stopped here to avoid showing a misleading blank page.";
+    return "This project uses JavaScript modules (for example, Vite or React). The static HTML preview cannot execute module imports. Select Run live preview above to build and start the application in an isolated sandbox.";
   }
   return "";
 }
