@@ -458,7 +458,9 @@ def _fallback_project_manifest(prompt: str):
     pipeline. Keep the manifest deliberately small to avoid another paid planning call.
     """
     text = str(prompt or "").lower()
-    is_web = any(term in text for term in ("website", "web app", "web application", "e-commerce", "ecommerce", "landing page", "react", "vite", "html", "frontend"))
+    is_web = len(text.strip()) >= 60 and any(
+        term in text for term in ("website", "web app", "web application", "e-commerce", "ecommerce", "landing page", "react", "vite", "html", "frontend")
+    )
     if not is_web:
         return None
 
@@ -508,6 +510,9 @@ def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bo
     usage = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
     planned = None
     last_plan_error = None
+    # A deterministic fallback can be selected before any provider response exists.
+    # Keep safe metadata for the subsequent per-file generation loop in that case.
+    provider, model = "deterministic-web-plan", "fallback"
     for plan_attempt in range(2):
         retry_instruction = (
             '\nIMPORTANT: Output exactly one valid JSON object. Its "files" value MUST be an object mapping file paths to short purpose strings. '
