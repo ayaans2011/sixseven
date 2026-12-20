@@ -443,10 +443,10 @@ def _recover_fenced_single_file(raw: str):
     Unclosed/truncated output is not saved as source.
     """
     value = str(raw or "").strip()
-    matches = re.findall(r"```[A-Za-z0-9_+.-]*[ \\t]*\\r?\\n([\\s\\S]*?)```", value)
+    matches = re.findall(r"```[A-Za-z0-9_+.-]*[ \t]*\r?\n([\s\S]*?)```", value)
     if len(matches) != 1:
         return None
-    content = matches[0].strip("\\r\\n")
+    content = matches[0].strip("\r\n")
     return content if content.strip() else None
 
 
