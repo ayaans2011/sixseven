@@ -102,29 +102,61 @@ export function getStaticPreviewBlocker(files) {
 
 export function analyzeProjectFiles(files) {
   const entries = Object.entries(files || {});
-  const names = new Set(entries.map(([name]) => name.replace(/\\/g, "/")));
+  const normalise = (value) => String(value || "").replace(/\\\\/g, "/").replace(/^\\.\\//, "");
+  const names = new Set(entries.map(([name]) => normalise(name)));
+  const fileMap = new Map(entries.map(([name, content]) => [normalise(name), content]));
   const findings = [];
-  const htmlEntry = entries.find(([name]) => name === "index.html" || name.endsWith("/index.html"));
-  const packageEntry = entries.find(([name]) => /(^|\/)package\.json$/.test(name));
-  if (!htmlEntry) {
+  const htmlEntry = entries.find(([name]) => normalise(name) === "index.html")
+    || entries.find(([name]) => normalise(name).endsWith("/index.html"));
+  const packageEntry = entries.find(([name]) => /(^|\\/)package\\.json$/.test(normalise(name)));
+  let packageJson = null;
+  let packageRoot = "";
+
+  if (packageEntry) {
+    packageRoot = normalise(packageEntry[0]).replace(/(^|\\/)package\\.json$/, "");
+    try {
+      packageJson = JSON.parse(String(packageEntry[1] || ""));
+      if (!packageJson || typeof packageJson !== "object" || Array.isArray(packageJson)) {
+        throw new Error("package.json must contain a JSON object.");
+      }
+    } catch (error) {
+      findings.push({
+        severity: "error",
+        title: "Invalid package.json",
+        detail: error instanceof Error ? error.message : "The package manifest is not valid JSON.",
+      });
+    }
+  }
+
+  if (!htmlEntry && !packageEntry) {
     findings.push({
       severity: "warning",
-      title: "No HTML preview entry",
-      detail: packageEntry ? "This project appears to use a framework. Its source can be edited and downloaded, but the current preview does not run framework build tools." : "Add an index.html file to create a static browser preview.",
+      title: "No application entry file",
+      detail: "No index.html or package.json was found. Add an HTML entry page or a framework project manifest.",
     });
-  } else {
+  } else if (!htmlEntry && packageEntry) {
+    findings.push({
+      severity: "warning",
+      title: "Framework project needs a live build",
+      detail: "No static index.html was found. This project needs its framework build and runtime to be previewed.",
+    });
+  }
+
+  if (htmlEntry) {
     const [entryPath, html] = htmlEntry;
-    const base = entryPath.includes("/") ? entryPath.slice(0, entryPath.lastIndexOf("/") + 1) : "";
+    const base = normalise(entryPath).includes("/")
+      ? normalise(entryPath).slice(0, normalise(entryPath).lastIndexOf("/") + 1)
+      : "";
     const refs = [
-      ...Array.from(html.matchAll(/<link\b[^>]*href=["']([^"'#]+)["'][^>]*>/gi), (match) => match[1]),
-      ...Array.from(html.matchAll(/<script\b[^>]*src=["']([^"'#]+)["'][^>]*>/gi), (match) => match[1]),
+      ...Array.from(String(html || "").matchAll(/<link\\b[^>]*href=["']([^"'#]+)["'][^>]*>/gi), (match) => match[1]),
+      ...Array.from(String(html || "").matchAll(/<script\\b[^>]*src=["']([^"'#]+)["'][^>]*>/gi), (match) => match[1]),
     ];
     for (const ref of refs) {
-      if (/^(?:[a-z]+:|\/\/|data:|#)/i.test(ref)) {
+      if (/^(?:[a-z]+:|\\/\\/|data:|#)/i.test(ref)) {
         findings.push({ severity: "warning", title: "External asset not included", detail: `Preview isolation may block external asset: ${ref}` });
         continue;
       }
-      const clean = ref.split(/[?#]/)[0].replace(/^\.\//, "");
+      const clean = normalise(ref.split(/[?#]/)[0]);
       const parts = [];
       (base + clean).split("/").forEach((part) => {
         if (!part || part === ".") return;
@@ -135,17 +167,114 @@ export function analyzeProjectFiles(files) {
         findings.push({ severity: "error", title: "Missing local asset", detail: `The HTML references "${ref}", but that file is not in the project.` });
       }
     }
-    if (/<script\b[^>]*type=["']module["']/i.test(html)) {
+    if (/<script\\b[^>]*type=["']module["']/i.test(String(html || ""))) {
       findings.push({ severity: "warning", title: "Module script needs a build runtime", detail: "The static preview does not execute JavaScript module imports or install dependencies." });
     }
-    if (/<form\b/i.test(html)) {
+    if (/<form\\b/i.test(String(html || ""))) {
       findings.push({ severity: "warning", title: "Form submission is restricted", detail: "The isolated preview blocks form submissions and network connections. Test form behaviour in a deployed app." });
     }
   }
+
+  const sourceFiles = entries.filter(([name]) => /\\.(?:[cm]?[jt]sx?|vue|svelte)$/i.test(normalise(name)));
+  const importPattern = /\\b(?:import\\s+(?:[^"'()]*?\\s+from\\s*)?|export\\s+[^"']*?\\s+from\\s*|(?:require|import)\\s*\\(\\s*)["']([^"']+)["']/g;
+  const extensions = [".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".json", ".css", ".scss", ".sass", ".vue", ".svelte"];
+  const resolveLocalImport = (sourcePath, specifier) => {
+    let target;
+    if (specifier.startsWith("@/") || specifier.startsWith("~/")) {
+      target = "src/" + specifier.slice(2);
+    } else if (specifier.startsWith(".")) {
+      const dir = normalise(sourcePath).includes("/")
+        ? normalise(sourcePath).slice(0, normalise(sourcePath).lastIndexOf("/") + 1)
+        : "";
+      const stack = [];
+      (dir + specifier).split("/").forEach((part) => {
+        if (!part || part === ".") return;
+        if (part === "..") stack.pop(); else stack.push(part);
+      });
+      target = stack.join("/");
+    } else {
+      return true;
+    }
+    const candidates = [target];
+    if (!/\\.[a-z0-9]+$/i.test(target)) {
+      extensions.forEach((extension) => candidates.push(target + extension));
+      extensions.forEach((extension) => candidates.push(target.replace(/\\/$/, "") + "/index" + extension));
+    }
+    return candidates.some((candidate) => names.has(normalise(candidate)));
+  };
+
+  const declaredDependencies = new Set([
+    ...Object.keys(packageJson?.dependencies || {}),
+    ...Object.keys(packageJson?.devDependencies || {}),
+    ...Object.keys(packageJson?.peerDependencies || {}),
+  ]);
+  const builtinModules = new Set([
+    "assert", "buffer", "crypto", "events", "fs", "http", "https", "os", "path",
+    "process", "stream", "url", "util", "zlib",
+  ]);
+  const undeclared = new Set();
+  for (const [name, content] of sourceFiles) {
+    const source = String(content || "");
+    importPattern.lastIndex = 0;
+    let match;
+    while ((match = importPattern.exec(source))) {
+      const specifier = match[1];
+      if (specifier.startsWith(".") || specifier.startsWith("@/") || specifier.startsWith("~/")) {
+        if (!resolveLocalImport(name, specifier)) {
+          findings.push({
+            severity: "error",
+            title: "Unresolved local import",
+            detail: `${name} imports "${specifier}", but no matching project file was found.`,
+          });
+        }
+        continue;
+      }
+      if (specifier.startsWith("node:") || builtinModules.has(specifier)) continue;
+      const packageName = specifier.startsWith("@")
+        ? specifier.split("/").slice(0, 2).join("/")
+        : specifier.split("/")[0];
+      if (packageJson && packageName && !declaredDependencies.has(packageName)) undeclared.add(packageName);
+    }
+  }
+
+  if (undeclared.size) {
+    findings.push({
+      severity: "warning",
+      title: "Packages missing from package.json",
+      detail: `These imported packages are not listed in dependencies or devDependencies: ${Array.from(undeclared).sort().join(", ")}. Add them before running the build.`,
+    });
+  }
+
+  const routerFiles = sourceFiles
+    .filter(([, content]) => /<(?:BrowserRouter|HashRouter|MemoryRouter|RouterProvider)\\b/.test(String(content || "")))
+    .map(([name]) => normalise(name));
+  if (routerFiles.length > 1) {
+    findings.push({
+      severity: "warning",
+      title: "Possible duplicate React routers",
+      detail: `Router providers appear in multiple files: ${routerFiles.join(", ")}. Check that the app is wrapped by only one top-level router; nested routers commonly crash React Router.`,
+    });
+  }
+
+  if (packageJson && !packageJson.scripts?.build) {
+    findings.push({
+      severity: "warning",
+      title: "No build script configured",
+      detail: "package.json has no scripts.build command. Add the framework's production build command before deploying.",
+    });
+  }
+
   for (const [name, content] of entries) {
     if (!String(content || "").trim()) findings.push({ severity: "warning", title: "Empty project file", detail: `${name} is empty.` });
   }
-  if (!findings.length) findings.push({ severity: "good", title: "Basic source checks passed", detail: "An HTML entry page was found and no missing local assets or obvious preview blockers were detected." });
+
+  if (!findings.length) {
+    findings.push({
+      severity: "good",
+      title: "Preflight checks passed",
+      detail: "No missing local imports, obvious router duplication, invalid package manifest, or missing HTML assets were detected. A real build and browser test are still required.",
+    });
+  }
   return {
     fileCount: entries.length,
     hasHtmlEntry: Boolean(htmlEntry),
