@@ -352,15 +352,32 @@ def _request_project_json(prompt: str, max_output_tokens: int | None = None, ret
                 provider = "openrouter-fallback"
         # Cloudflare is a third, separately opt-in fallback. It is never used
         # unless the account ID, API token and explicit enable flag are present.
-        if response.status_code >= 400 and cloudflare_fallback_enabled():
-            cloudflare_response, cloudflare_model = _request_cloudflare_fallback(
-                prompt, system_prompt, output_budget
-            )
-            if cloudflare_response is not None and cloudflare_response.status_code < 400:
-                response = cloudflare_response
-                provider = "cloudflare-workers-ai"
-                model = cloudflare_model
-                logger.warning("Using configured Cloudflare Workers AI fallback model=%s", model)
+        if response.status_code >= 400:
+            if cloudflare_fallback_enabled():
+                logger.warning(
+                    "Provider fallback: attempting Cloudflare Workers AI after provider=%s status=%s",
+                    provider, response.status_code,
+                )
+                cloudflare_response, cloudflare_model = _request_cloudflare_fallback(
+                    prompt, system_prompt, output_budget
+                )
+                if cloudflare_response is not None and cloudflare_response.status_code < 400:
+                    response = cloudflare_response
+                    provider = "cloudflare-workers-ai"
+                    model = cloudflare_model
+                    logger.warning("Provider fallback succeeded: provider=cloudflare-workers-ai model=%s", model)
+                elif cloudflare_response is not None:
+                    logger.error(
+                        "Provider fallback failed: provider=cloudflare-workers-ai model=%s status=%s",
+                        cloudflare_model, cloudflare_response.status_code,
+                    )
+                else:
+                    logger.error("Provider fallback skipped: Cloudflare credentials or enable flag are missing")
+            else:
+                logger.warning(
+                    "Provider fallback skipped: Cloudflare is not enabled/configured after provider=%s status=%s",
+                    provider, response.status_code,
+                )
         if response.status_code >= 400:
             # Never log prompts, credentials, or provider response bodies.
             error_code = _generation_error_code(response.status_code)
