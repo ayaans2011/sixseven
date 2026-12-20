@@ -165,3 +165,41 @@ def test_create_agent_plan_retries_malformed_openrouter_fallback_response(monkey
     assert calls[1][1]["json"]["max_tokens"] == 8192
     assert calls[2][0] == "https://openrouter.ai/api/v1/chat/completions"
     assert calls[2][1]["json"]["max_tokens"] == 8192
+
+
+
+def test_create_agent_plan_uses_sarvam_as_final_fallback(monkeypatch):
+    monkeypatch.setenv("AI_PROVIDER", "aicredits")
+    monkeypatch.setenv("AICREDITS_API_KEY", "primary-test-key")
+    monkeypatch.setenv("AI_ALLOW_OPENROUTER_FALLBACK", "false")
+    monkeypatch.setenv("AI_ALLOW_CLOUDFLARE_FALLBACK", "false")
+    monkeypatch.setenv("AI_ALLOW_SARVAM_FALLBACK", "true")
+    monkeypatch.setenv("SARVAM_API_KEY", "sarvam-test-key")
+
+    plan = {
+        "summary": "Build a Sarvam-backed test site.",
+        "assumptions": [],
+        "steps": [{"title": "Build", "description": "Create the site", "files": ["index.html"], "validation": "Check it"}],
+        "risks": [],
+    }
+
+    class FakeResponse:
+        status_code = 402
+        headers = {}
+        def json(self):
+            return {"error": "budget exhausted"}
+
+    class FakeSarvamResponse:
+        status_code = 200
+        headers = {}
+        def json(self):
+            return {"choices": [{"message": {"content": json.dumps(plan)}}]}
+
+    monkeypatch.setattr("services.agent_planner.requests.post", lambda *_args, **_kwargs: FakeResponse())
+    monkeypatch.setattr(
+        "services.agent_planner._request_sarvam_fallback",
+        lambda *_args, **_kwargs: (FakeSarvamResponse(), "glm5.3"),
+    )
+
+    result = create_agent_plan("Build a test site")
+    assert result["summary"] == plan["summary"]
