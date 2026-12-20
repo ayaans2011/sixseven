@@ -103,7 +103,7 @@ def test_generate_project_files_prompts_for_small_modular_files(monkeypatch):
     usage = {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
     responses = iter([
         ('{"files":{"src/App.jsx":"Main application entry","src/components/Hero.jsx":"Hero section"}}', usage, "gemini", "test-model"),
-        ('{"files":{"src/App.jsx":"const React = require('react'); export default function App(){return <main><Hero /></main>}"}}', usage, "gemini", "test-model"),
+        ("""{"files":{"src/App.jsx":"const React = require('react'); export default function App(){return <main><Hero /></main>}"}}""", usage, "gemini", "test-model"),
         ('{"files":{"src/components/Hero.jsx":"export default function Hero(){return <h1>Welcome</h1>}"}}', usage, "gemini", "test-model"),
     ])
 
