@@ -8,7 +8,7 @@ from typing import Any
 import requests
 from fastapi import HTTPException
 
-from services.ai_agent import _request_cloudflare_fallback, resolve_provider_model
+from services.ai_agent import _request_sarvam_fallback, resolve_provider_model, sarvam_fallback_enabled
 
 MAX_PLAN_STEPS = 12
 
@@ -125,68 +125,17 @@ def create_agent_plan(prompt: str) -> dict[str, Any]:
             )
         else:
             raise HTTPException(status_code=500, detail="Unsupported AI_PROVIDER.")
-        # Planning must use the same opt-in OpenRouter failover as project generation.
-        # Keep AICredits primary; only switch for exhausted budget, throttling, or provider outage.
-        if provider == "aicredits" and os.environ.get("AI_ALLOW_OPENROUTER_FALLBACK", "").strip().lower() in {"1", "true", "yes"} and (
-            response.status_code in {402, 429} or response.status_code >= 500
-        ):
-            openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
-            if openrouter_key:
-                fallback_model = os.environ.get("OPENROUTER_MODEL", "openrouter/free").strip() or "openrouter/free"
-                fallback_response = requests.post(
-                    "https://openrouter.ai/api/v1/chat/completions",
-                    headers={
-                        "Authorization": f"Bearer {openrouter_key}",
-                        "Content-Type": "application/json",
-                        "HTTP-Referer": os.environ.get("OPENROUTER_SITE_URL", "https://zeroaxis.in"),
-                        "X-Title": "ZEROAXIS AI",
-                    },
-                    json={
-                        "model": fallback_model,
-                        "messages": [
-                            {"role": "system", "content": system},
-                            {"role": "user", "content": prompt},
-                        ],
-                        "temperature": 0.1,
-                        "max_tokens": 8192,
-                    },
-                    timeout=(10, 75),
-                )
-                response = fallback_response
-                provider = "openrouter-fallback"
-                model = fallback_model
-
-        # If the primary provider and optional OpenRouter backup are unavailable,
-        # try the already-configured Cloudflare Workers AI backup. This path is
-        # deliberately opt-in inside _request_cloudflare_fallback and requires
-        # the enable flag plus account-scoped credentials.
-        if response.status_code >= 400 and provider in {"aicredits", "openrouter-fallback"}:
+        # Sarvam is the sole secondary provider after the configured primary.
+        if response.status_code >= 400 and sarvam_fallback_enabled():
             logger = logging.getLogger(__name__)
-            if os.environ.get("AI_ALLOW_CLOUDFLARE_FALLBACK", "").strip().lower() in {"1", "true", "yes"}:
-                logger.warning(
-                    "Planning fallback: attempting Cloudflare after provider=%s status=%s",
-                    provider, response.status_code,
-                )
-                cloudflare_response, cloudflare_model = _request_cloudflare_fallback(
-                    prompt, system, 8192
-                )
-                if cloudflare_response is not None and cloudflare_response.status_code < 400:
-                    response = cloudflare_response
-                    provider = "cloudflare-fallback"
-                    model = cloudflare_model
-                    logger.warning("Planning fallback succeeded: provider=Cloudflare Workers AI model=%s", model)
-                elif cloudflare_response is not None:
-                    logger.error(
-                        "Planning fallback failed: provider=Cloudflare Workers AI model=%s status=%s",
-                        cloudflare_model, cloudflare_response.status_code,
-                    )
-                else:
-                    logger.error("Planning fallback unavailable: Cloudflare credentials are missing")
+            logger.warning("Planning fallback: attempting Sarvam after provider=%s status=%s", provider, response.status_code)
+            sarvam_response, sarvam_model = _request_sarvam_fallback(prompt, system, 8192)
+            if sarvam_response is not None and sarvam_response.status_code < 400:
+                response = sarvam_response
+                provider = "sarvam-fallback"
+                model = sarvam_model
             else:
-                logger.warning(
-                    "Planning fallback skipped: Cloudflare is not enabled after provider=%s status=%s",
-                    provider, response.status_code,
-                )
+                logger.error("Planning fallback failed: provider=Sarvam model=%s", sarvam_model)
 
         if response.status_code >= 400:
             if provider == "aicredits" and response.status_code == 401:
@@ -210,73 +159,24 @@ def create_agent_plan(prompt: str) -> dict[str, Any]:
         try:
             return validate_agent_plan(raw)
         except HTTPException:
-            # A provider can return HTTP 200 with truncated or malformed JSON.
-            # Treat that as a recoverable primary-provider failure and make one
-            # bounded OpenRouter attempt when the fallback is explicitly enabled.
-            if provider not in {"aicredits", "openrouter-fallback"} or os.environ.get("AI_ALLOW_OPENROUTER_FALLBACK", "").strip().lower() not in {"1", "true", "yes"}:
+            # A successful HTTP response can still contain invalid JSON. Give
+            # Sarvam one bounded recovery attempt instead of returning malformed content.
+            if provider == "sarvam-fallback" or not sarvam_fallback_enabled():
                 raise
-            openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
-            if not openrouter_key:
-                raise
-            fallback_model = os.environ.get("OPENROUTER_MODEL", "openrouter/free").strip() or "openrouter/free"
             logger = logging.getLogger(__name__)
-            logger.warning("AI provider returned an invalid plan; trying OpenRouter recovery provider=%s model=%s", provider, fallback_model)
-            fallback_response = requests.post(
-                "https://openrouter.ai/api/v1/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {openrouter_key}",
-                    "Content-Type": "application/json",
-                    "HTTP-Referer": os.environ.get("OPENROUTER_SITE_URL", "https://zeroaxis.in"),
-                    "X-Title": "ZEROAXIS AI",
-                },
-                json={
-                    "model": fallback_model,
-                    "messages": [
-                        {"role": "system", "content": system + " Return compact JSON. Keep each step concise and ensure the JSON is complete."},
-                        {"role": "user", "content": prompt},
-                    ],
-                    "temperature": 0.1,
-                    "max_tokens": 8192,
-                },
-                timeout=(10, 75),
+            logger.warning("Primary provider returned an invalid plan; trying Sarvam recovery")
+            recovery_response, recovery_model = _request_sarvam_fallback(
+                prompt,
+                system + " Return compact, complete JSON only. Use 3 concise steps if needed.",
+                8192,
             )
-            if fallback_response.status_code >= 400:
-                raise HTTPException(status_code=502, detail="The primary provider returned an invalid plan and the backup provider could not recover it.")
-            fallback_payload = fallback_response.json()
-            fallback_raw = fallback_payload.get("choices", [{}])[0].get("message", {}).get("content", "")
-            if not fallback_raw:
-                raise HTTPException(status_code=502, detail="The backup provider returned an empty project plan.")
-            try:
-                return validate_agent_plan(fallback_raw)
-            except HTTPException:
-                # OpenRouter can return HTTP 200 with malformed or truncated JSON.
-                # Escalate once to the configured Cloudflare backup instead of
-                # returning the same generic planning failure to the user.
-                cloudflare_response, cloudflare_model = _request_cloudflare_fallback(
-                    prompt,
-                    system + " Return compact, complete JSON only. Use 3 concise steps if needed.",
-                    8192,
-                )
-                if cloudflare_response is None or cloudflare_response.status_code >= 400:
-                    logger.exception(
-                        "Planning recovery failed: OpenRouter returned an invalid plan and Cloudflare was unavailable or rejected the request"
-                    )
-                    raise HTTPException(
-                        status_code=502,
-                        detail="AI planning backups could not return a valid project plan. Please retry shortly.",
-                    )
-                logger.warning(
-                    "Planning malformed-output recovery selected: Cloudflare Workers AI model=%s",
-                    cloudflare_model,
-                )
-                cloudflare_payload = cloudflare_response.json()
-                cloudflare_raw = cloudflare_payload.get("choices", [{}])[0].get("message", {}).get("content", "")
-                if not cloudflare_raw:
-                    raise HTTPException(
-                        status_code=502,
-                        detail="The Cloudflare backup returned an empty project plan.",
-                    )
-                return validate_agent_plan(cloudflare_raw)
+            if recovery_response is None or recovery_response.status_code >= 400:
+                raise HTTPException(status_code=502, detail="The primary provider returned an invalid plan and Sarvam could not recover it.")
+            recovery_payload = recovery_response.json()
+            recovery_raw = recovery_payload.get("choices", [{}])[0].get("message", {}).get("content", "")
+            if not recovery_raw:
+                raise HTTPException(status_code=502, detail="Sarvam returned an empty project plan.")
+            return validate_agent_plan(recovery_raw)
     except HTTPException:
         raise
     except requests.Timeout:

@@ -56,46 +56,56 @@ def resolve_provider_model(provider: str, legacy_model: str = "") -> str:
     return legacy_model
 
 
-def openrouter_fallback_enabled() -> bool:
-    """OpenRouter fallback is opt-in; configure a free model to avoid paid routing."""
-    return os.environ.get("AI_ALLOW_OPENROUTER_FALLBACK", "").strip().lower() in {"1", "true", "yes"}
+def sarvam_fallback_enabled() -> bool:
+    """Sarvam is an opt-in final backup; it requires a private API key."""
+    enabled = os.environ.get("AI_ALLOW_SARVAM_FALLBACK", "").strip().lower() in {"1", "true", "yes"}
+    return bool(enabled and os.environ.get("SARVAM_API_KEY", "").strip())
 
 
-def cloudflare_fallback_enabled() -> bool:
-    """Cloudflare Workers AI fallback is opt-in and requires account-scoped credentials."""
-    enabled = os.environ.get("AI_ALLOW_CLOUDFLARE_FALLBACK", "").strip().lower() in {"1", "true", "yes"}
-    return bool(
-        enabled
-        and os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
-        and os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
-    )
+class _SarvamFallbackResponse:
+    """Small requests-like wrapper so existing provider parsing stays consistent."""
+    def __init__(self, payload: dict, status_code: int = 200):
+        self._payload = payload
+        self.status_code = status_code
+        self.headers = {}
+
+    def json(self):
+        return self._payload
 
 
-def _request_cloudflare_fallback(prompt: str, system_prompt: str, output_budget: int):
-    """Request one bounded OpenAI-compatible completion from Cloudflare Workers AI."""
-    account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
-    token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
-    model = os.environ.get(
-        "CLOUDFLARE_AI_MODEL", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
-    ).strip()
-    if not cloudflare_fallback_enabled():
+def _request_sarvam_fallback(prompt: str, system_prompt: str, output_budget: int):
+    """Call Sarvam Token Factory through its official Python SDK."""
+    if not sarvam_fallback_enabled():
         return None, None
-    endpoint = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1/chat/completions"
-    response = requests.post(
-        endpoint,
-        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-        json={
-            "model": model,
-            "messages": [
+    model = os.environ.get("SARVAM_MODEL", "glm5.3").strip() or "glm5.3"
+    try:
+        from sarvamai import SarvamAI
+
+        client = SarvamAI(api_subscription_key=os.environ["SARVAM_API_KEY"].strip())
+        result = client.chat.completions_v2(
+            model=model,
+            messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": prompt},
             ],
-            "temperature": 0.1,
-            "max_tokens": max(1024, min(int(output_budget), 8192)),
-        },
-        timeout=(10, 120),
-    )
-    return response, model
+            max_tokens=max(1024, min(int(output_budget), 8192)),
+            reasoning_effort="none",
+        )
+        if hasattr(result, "model_dump"):
+            payload = result.model_dump()
+        elif hasattr(result, "dict"):
+            payload = result.dict()
+        else:
+            payload = result
+        if not isinstance(payload, dict):
+            raise TypeError("Sarvam SDK returned an unexpected response type")
+        logger.info("Provider fallback succeeded: provider=Sarvam model=%s", model)
+        return _SarvamFallbackResponse(payload), model
+    except Exception as exc:
+        # Never log request content, API keys, or provider response bodies.
+        logger.error("Provider fallback failed: provider=Sarvam model=%s error_type=%s",
+                     model, type(exc).__name__)
+        return _SarvamFallbackResponse({}, status_code=502), model
 
 
 ALLOWED_SUFFIXES = {".mjs", ".cjs", ".scss", ".sass", ".vue", ".svelte", ".mdx", ".prisma", ".graphql", ".gql", ".html", ".css", ".js", ".jsx", ".ts", ".tsx", ".json", ".md", ".svg", ".txt", ".py", ".toml", ".yaml", ".yml", ".xml", ".ini", ".cfg", ".go", ".java", ".kt", ".swift", ".rs", ".c", ".h", ".cpp", ".hpp", ".cs", ".php", ".rb", ".sql", ".mod", ".gradle", ".properties"}
@@ -320,64 +330,19 @@ def _request_project_json(prompt: str, max_output_tokens: int | None = None, ret
                     )
         else:
             raise HTTPException(status_code=500, detail="Unsupported AI_PROVIDER.")
-        # Keep AICredits as the configured primary. OpenRouter is used only when
-        # explicitly enabled and the primary reports exhausted budget, throttling,
-        # or a server-side outage. The default router selects free models only.
-        if provider == "aicredits" and openrouter_fallback_enabled() and (
-            response.status_code in {402, 429} or response.status_code >= 500
-        ):
-            openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
-            if openrouter_key:
-                fallback_model = os.environ.get("OPENROUTER_MODEL", "openrouter/free").strip() or "openrouter/free"
-                logger.warning(
-                    "AICredits unavailable; trying explicitly enabled OpenRouter fallback model=%s",
-                    fallback_model,
-                )
-                fallback_body = dict(request_body)
-                fallback_body["model"] = fallback_model
-                fallback_body.pop("max_completion_tokens", None)
-                fallback_body["max_tokens"] = output_budget
-                response = requests.post(
-                    "https://openrouter.ai/api/v1/chat/completions",
-                    headers={
-                        "Authorization": f"Bearer {openrouter_key}",
-                        "Content-Type": "application/json",
-                        "HTTP-Referer": os.environ.get("OPENROUTER_SITE_URL", "https://zeroaxis.in"),
-                        "X-Title": "ZEROAXIS AI",
-                    },
-                    json=fallback_body,
-                    timeout=(10, 120),
-                )
-                model = fallback_model
-                provider = "openrouter-fallback"
-        # Cloudflare is a third, separately opt-in fallback. It is never used
-        # unless the account ID, API token and explicit enable flag are present.
-        if response.status_code >= 400:
-            if cloudflare_fallback_enabled():
-                logger.warning(
-                    "Provider fallback: attempting Cloudflare Workers AI after provider=%s status=%s",
-                    provider, response.status_code,
-                )
-                cloudflare_response, cloudflare_model = _request_cloudflare_fallback(
-                    prompt, system_prompt, output_budget
-                )
-                if cloudflare_response is not None and cloudflare_response.status_code < 400:
-                    response = cloudflare_response
-                    provider = "cloudflare-workers-ai"
-                    model = cloudflare_model
-                    logger.warning("Provider fallback succeeded: provider=cloudflare-workers-ai model=%s", model)
-                elif cloudflare_response is not None:
-                    logger.error(
-                        "Provider fallback failed: provider=cloudflare-workers-ai model=%s status=%s",
-                        cloudflare_model, cloudflare_response.status_code,
-                    )
-                else:
-                    logger.error("Provider fallback skipped: Cloudflare credentials or enable flag are missing")
+        # Sarvam is the sole secondary provider. Keep the configured provider primary.
+        if response.status_code >= 400 and sarvam_fallback_enabled():
+            logger.warning("Provider fallback: attempting Sarvam after provider=%s status=%s", provider, response.status_code)
+            sarvam_response, sarvam_model = _request_sarvam_fallback(prompt, system_prompt, output_budget)
+            if sarvam_response is not None and sarvam_response.status_code < 400:
+                response = sarvam_response
+                provider = "sarvam-fallback"
+                model = sarvam_model
             else:
-                logger.warning(
-                    "Provider fallback skipped: Cloudflare is not enabled/configured after provider=%s status=%s",
-                    provider, response.status_code,
-                )
+                logger.error("Provider fallback failed: provider=Sarvam model=%s", sarvam_model)
+        elif response.status_code >= 400:
+            logger.warning("Sarvam fallback skipped: not enabled or API key missing")
+
         if response.status_code >= 400:
             # Never log prompts, credentials, or provider response bodies.
             error_code = _generation_error_code(response.status_code)
@@ -429,28 +394,28 @@ def _request_project_json(prompt: str, max_output_tokens: int | None = None, ret
                      "total_tokens": int(usage_data.get("total_tokens", 0) or 0)}
         if not usage["total_tokens"]:
             usage["total_tokens"] = usage["input_tokens"] + usage["output_tokens"]
-        if finish_reason == "length" and provider in {"aicredits", "openrouter-fallback"} and cloudflare_fallback_enabled():
-            cloudflare_response, cloudflare_model = _request_cloudflare_fallback(
-                prompt, system_prompt, output_budget
-            )
-            if cloudflare_response is not None and cloudflare_response.status_code < 400:
-                cloudflare_payload = cloudflare_response.json()
-                cloudflare_choices = cloudflare_payload.get("choices") or []
-                cloudflare_choice = cloudflare_choices[0] if cloudflare_choices and isinstance(cloudflare_choices[0], dict) else {}
-                cloudflare_message = cloudflare_choice.get("message") or {}
-                content = cloudflare_message.get("content", "")
-                finish_reason = cloudflare_choice.get("finish_reason")
-                cloudflare_usage = cloudflare_payload.get("usage") or {}
+        if finish_reason == "length" and provider != "sarvam-fallback" and sarvam_fallback_enabled():
+            logger.warning("Primary provider output was truncated; trying Sarvam model=%s", os.environ.get("SARVAM_MODEL", "glm5.3"))
+            sarvam_response, sarvam_model = _request_sarvam_fallback(prompt, system_prompt, output_budget)
+            if sarvam_response is not None and sarvam_response.status_code < 400:
+                sarvam_payload = sarvam_response.json()
+                sarvam_choices = sarvam_payload.get("choices") or []
+                sarvam_choice = sarvam_choices[0] if sarvam_choices and isinstance(sarvam_choices[0], dict) else {}
+                sarvam_message = sarvam_choice.get("message") or {}
+                content = sarvam_message.get("content", "")
+                finish_reason = sarvam_choice.get("finish_reason")
+                sarvam_usage = sarvam_payload.get("usage") or {}
                 usage = {
-                    "input_tokens": int(cloudflare_usage.get("prompt_tokens", 0) or 0),
-                    "output_tokens": int(cloudflare_usage.get("completion_tokens", 0) or 0),
-                    "total_tokens": int(cloudflare_usage.get("total_tokens", 0) or 0),
+                    "input_tokens": int(sarvam_usage.get("prompt_tokens", 0) or 0),
+                    "output_tokens": int(sarvam_usage.get("completion_tokens", 0) or 0),
+                    "total_tokens": int(sarvam_usage.get("total_tokens", 0) or 0),
                 }
                 if not usage["total_tokens"]:
                     usage["total_tokens"] = usage["input_tokens"] + usage["output_tokens"]
-                provider = "cloudflare-workers-ai"
-                model = cloudflare_model
-                logger.warning("OpenRouter output was truncated; using configured Cloudflare fallback model=%s", model)
+                provider = "sarvam-fallback"
+                model = sarvam_model
+            else:
+                logger.error("Sarvam could not recover truncated output: model=%s", sarvam_model)
         if finish_reason == "length":
             logger.warning("Agent provider output truncated: provider=%s model=%s finish_reason=%s output_tokens=%s output_budget=%s", provider, model, finish_reason, usage["output_tokens"], output_budget)
             raise HTTPException(status_code=502, detail="The AI response reached its output limit before the project was complete. The configured token ceiling was reached; use a smaller project request or a model with a larger output limit.")
