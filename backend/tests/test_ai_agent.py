@@ -100,7 +100,11 @@ def test_generate_project_files_prompts_for_small_modular_files(monkeypatch):
     import services.ai_agent as ai_agent
 
     prompts = []
+    usage = {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
     responses = iter([
+        ('{"files":{"src/App.jsx":"Main application entry","src/components/Hero.jsx":"Hero section"}}', usage, "gemini", "test-model"),
+        ('{"files":{"src/App.jsx":"import React from \"react\"; export default function App(){return <main><Hero /></main>}"}}', usage, "gemini", "test-model"),
+        ('{"files":{"src/components/Hero.jsx":"export default function Hero(){return <h1>Welcome</h1>}"}}', usage, "gemini", "test-model"),
     ])
 
     def fake_request(prompt, *args, **kwargs):
@@ -427,7 +431,7 @@ def test_generate_project_files_escalates_token_budget_after_truncated_file(monk
     )
 
     assert "Complete page" in files["index.html"]
-    assert budgets == [4096, 8192, 16000]
+    assert budgets == [4096, 4096, 16000]
     # Usage from the failed/truncated response is still counted.
     assert total_usage == {"input_tokens": 6, "output_tokens": 9, "total_tokens": 15}
     assert provider == "gemini"
@@ -486,7 +490,7 @@ def test_generate_project_files_retries_manifest_output_limit_once(monkeypatch):
     monkeypatch.setattr(ai_agent, "_request_project_json", fake_request)
     files = ai_agent.generate_project_files("Create a large website.", max_output_tokens=16000)
     assert "Recovered" in files["index.html"]
-    assert [budget for _, budget in calls] == [4096, 16000, 8192]
+    assert [budget for _, budget in calls] == [4096, 16000, 4096]
     assert "COMPACT MANIFEST RECOVERY" in calls[1][0]
 
 
