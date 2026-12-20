@@ -715,3 +715,34 @@ def test_aicredits_rate_limit_falls_back_to_sarvam(monkeypatch):
     assert provider == "sarvam-fallback"
     assert model == "glm5.3"
     assert usage["total_tokens"] == 8
+
+
+def test_invalid_react_manifest_uses_deterministic_plan_without_second_paid_plan_call(monkeypatch):
+    import services.ai_agent as ai_agent
+
+    prompt = "Build a complete React and Vite e-commerce website with multiple pages."
+    fallback = ai_agent._fallback_project_manifest(prompt)
+    assert fallback is not None
+    assert "package.json" in fallback
+    assert "src/main.jsx" in fallback
+    assert "src/pages.jsx" in fallback
+
+    calls = []
+
+    def invalid_manifest(*_args, **_kwargs):
+        calls.append("manifest")
+        raise HTTPException(status_code=502, detail="The AI returned malformed project JSON. Please retry.")
+
+    monkeypatch.setattr(ai_agent, "_request_project_json", invalid_manifest)
+    result = ai_agent.generate_project_files(prompt, existing_files=fallback)
+
+    # Existing checkpoints stand in for files already generated. The invalid
+    # manifest must be recovered without making a second paid planning request.
+    assert result == fallback
+    assert calls == ["manifest"]
+
+
+def test_fallback_manifest_is_not_used_for_non_web_projects():
+    from services.ai_agent import _fallback_project_manifest
+
+    assert _fallback_project_manifest("Build a command-line CSV processor in Python") is None
