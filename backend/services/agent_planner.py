@@ -8,7 +8,7 @@ from typing import Any
 import requests
 from fastapi import HTTPException
 
-from services.ai_agent import _request_cloudflare_fallback, resolve_provider_model
+from services.ai_agent import _request_cloudflare_fallback, _request_sarvam_fallback, resolve_provider_model, sarvam_fallback_enabled
 
 MAX_PLAN_STEPS = 12
 
@@ -187,6 +187,18 @@ def create_agent_plan(prompt: str) -> dict[str, Any]:
                     "Planning fallback skipped: Cloudflare is not enabled after provider=%s status=%s",
                     provider, response.status_code,
                 )
+
+        # Sarvam is the final opt-in planning backup after Cloudflare.
+        if response.status_code >= 400 and sarvam_fallback_enabled():
+            logger = logging.getLogger(__name__)
+            logger.warning("Planning fallback: attempting Sarvam after provider=%s status=%s", provider, response.status_code)
+            sarvam_response, sarvam_model = _request_sarvam_fallback(prompt, system, 8192)
+            if sarvam_response is not None and sarvam_response.status_code < 400:
+                response = sarvam_response
+                provider = "sarvam-fallback"
+                model = sarvam_model
+            else:
+                logger.error("Planning fallback failed: provider=Sarvam model=%s", sarvam_model)
 
         if response.status_code >= 400:
             if provider == "aicredits" and response.status_code == 401:
