@@ -496,7 +496,6 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
           updateAgentStep("Running isolated checks", "running", "Starting the isolated build and live preview.");
           const previewResult = await createLivePreview(generatedProject, data.project.files || {});
           if (previewResult?.preview_url) {
-            updateAgentStep("Running browser checks", "running", "Checking the generated app in a real browser.");
             const browserResult = previewResult.browser_test || null;
             if (browserResult && browserResult.status !== "passed") {
               updateAgentStep("Repairing detected issues", "running", "Browser checks found issues. Queueing bounded autonomous repair.");
@@ -785,7 +784,6 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
         updateAgentStep("Starting live preview", "complete", "The repaired app preview is ready.");
         setAgentConversation((current) => [...current, { role: "assistant", content: "The first build failed. I applied one focused repair, saved the updated files, and the retry succeeded. The live preview is ready." }]);
       }
-      setLivePreviewUrl(data.preview_url || "");
       setBackendPreviewStatus(data.backend_status || "not_detected");
       setApiProxyStatus(data.api_proxy_status || "not_needed");
       let browserResult = null;
@@ -803,6 +801,8 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
       } else {
         updateAgentStep("Running browser checks", "skipped", "No preview URL was returned.");
       }
+      // Do not expose the iframe until the automatic browser check has completed.
+      setLivePreviewUrl(data.preview_url || "");
       await loadProjects();
       toast.success(data.api_proxy_status === "enabled" ? "Preview is ready; frontend and backend are connected through /api." : "Live preview is ready. Automatic browser checks have finished or reported a limitation.");
       return { ...data, browser_test: browserResult };
