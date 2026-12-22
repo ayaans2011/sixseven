@@ -202,6 +202,57 @@ def validate_project_files(raw: str) -> Dict[str, str]:
     entry_files = {"index.html", "package.json", "main.py", "app.py", "pyproject.toml", "go.mod", "Cargo.toml", "pom.xml", "build.gradle", "composer.json", "main.go", "main.rs", "main.c", "main.cpp", "Main.java", "Program.cs", "index.php", "app.rb", "main.swift", "CMakeLists.txt"}
     if not any(path.rsplit("/", 1)[-1] in entry_files for path in cleaned):
         raise HTTPException(status_code=502, detail="The project must include a recognised entry file for its requested language or framework.")
+
+    # Repair a common incomplete React/Vite file map before it is saved or previewed.
+    # Only add the entry point when the project already contains a real App component;
+    # never fabricate a replacement application or silently mask missing functionality.
+    html_path = next((path for path in cleaned if path.rsplit("/", 1)[-1].lower() == "index.html"), None)
+    package_path = next((path for path in cleaned if path.rsplit("/", 1)[-1].lower() == "package.json"), None)
+    if html_path and package_path:
+        html = cleaned[html_path]
+        script_refs = re.findall(
+            r"<script\\b[^>]*?\\bsrc\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"][^>]*>",
+            html,
+            flags=re.IGNORECASE,
+        )
+        for script_ref in script_refs:
+            local_ref = script_ref.split("?", 1)[0].split("#", 1)[0].lstrip("/")
+            if not local_ref or re.match(r"^[a-z]+://", script_ref, re.IGNORECASE):
+                continue
+            entry_path = str(PurePosixPath(html_path).parent / local_ref) if "/" in html_path else local_ref
+            if entry_path in cleaned or local_ref in cleaned:
+                continue
+            if local_ref not in {"src/main.jsx", "src/main.tsx"}:
+                continue
+            app_path = next(
+                (candidate for candidate in ("src/App.jsx", "src/App.tsx", "src/App.js", "src/App.ts")
+                 if candidate in cleaned),
+                None,
+            )
+            if not app_path:
+                raise HTTPException(
+                    status_code=502,
+                    detail="The project entry point is missing and no src/App component was generated. Please regenerate the project.",
+                )
+            app_ext = app_path.rsplit(".", 1)[-1]
+            entry_ext = "tsx" if local_ref.endswith(".tsx") else "jsx"
+            import_lines = [
+                'import React from "react";',
+                'import { createRoot } from "react-dom/client";',
+                f'import App from "./App.{app_ext}";',
+            ]
+            if "src/styles.css" in cleaned:
+                import_lines.append('import "./styles.css";')
+            import_lines.extend([
+                "",
+                'const rootElement = document.getElementById("root");',
+                'if (!rootElement) throw new Error("Root element #root was not found.");',
+                'createRoot(rootElement).render(<React.StrictMode><App /></React.StrictMode>);',
+                "",
+            ])
+            cleaned[local_ref] = "\\n".join(import_lines)
+            logger.warning("Repaired missing React entry point during project validation: %s", local_ref)
+            break
     return cleaned
 
 
