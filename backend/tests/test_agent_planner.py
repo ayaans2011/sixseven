@@ -48,14 +48,14 @@ def test_validate_agent_plan_accepts_json_fence():
 
 
 
-def test_create_agent_plan_uses_sarvam_as_final_fallback(monkeypatch):
+def test_create_agent_plan_uses_velona_as_final_fallback(monkeypatch):
     monkeypatch.setenv("AI_PROVIDER", "aicredits")
     monkeypatch.setenv("AICREDITS_API_KEY", "primary-test-key")
-    monkeypatch.setenv("AI_ALLOW_SARVAM_FALLBACK", "true")
-    monkeypatch.setenv("SARVAM_API_KEY", "sarvam-test-key")
+    monkeypatch.setenv("AI_ALLOW_VELONA_FALLBACK", "true")
+    monkeypatch.setenv("VELONA_API_KEY", "velona-test-key")
 
     plan = {
-        "summary": "Build a Sarvam-backed test site.",
+        "summary": "Build a Velona-backed test site.",
         "assumptions": [],
         "steps": [{"title": "Build", "description": "Create the site", "files": ["index.html"], "validation": "Check it"}],
         "risks": [],
@@ -67,7 +67,7 @@ def test_create_agent_plan_uses_sarvam_as_final_fallback(monkeypatch):
         def json(self):
             return {"error": "budget exhausted"}
 
-    class FakeSarvamResponse:
+    class FakeVelonaResponse:
         status_code = 200
         headers = {}
         def json(self):
@@ -75,8 +75,8 @@ def test_create_agent_plan_uses_sarvam_as_final_fallback(monkeypatch):
 
     monkeypatch.setattr("services.agent_planner.requests.post", lambda *_args, **_kwargs: FakeResponse())
     monkeypatch.setattr(
-        "services.agent_planner._request_sarvam_fallback",
-        lambda *_args, **_kwargs: (FakeSarvamResponse(), "glm5.3"),
+        "services.agent_planner._request_velona_fallback",
+        lambda *_args, **_kwargs: (FakeVelonaResponse(), "deepseek/deepseek-v4-flash"),
     )
 
     result = create_agent_plan("Build a test site")
