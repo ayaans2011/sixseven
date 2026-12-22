@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+from pathlib import PurePosixPath
 from typing import Dict
 
 import requests
