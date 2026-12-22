@@ -239,8 +239,8 @@ def validate_project_files(raw: str) -> Dict[str, str]:
                 app_js_path = str(html_dir / "app.js") if str(html_dir) != "." else "app.js"
                 if not package_path and app_js_path in cleaned:
                     cleaned[html_path] = re.sub(
-                        r"(<script\\b[^>]*?\\bsrc\\s*=\\s*['\\\"])/src/main\\.jsx(['\\\"][^>]*>)",
-                        r"\\1./app.js\\2",
+                        r"(<script\b[^>]*?\bsrc\s*=\s*['\"])/src/main\.jsx(['\"][^>]*>)",
+                        r"\1./app.js\2",
                         cleaned[html_path],
                         count=1,
                         flags=re.IGNORECASE,
