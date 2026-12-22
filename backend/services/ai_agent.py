@@ -658,7 +658,7 @@ def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bo
                 # increasing the requested budget cannot raise a provider-side cap.
                 file_budget = min(budget, 4096) if attempt == 0 else min(budget, 2048)
                 retry_prompt = (
-                    "Return one compact, complete source file as JSON only. Keep the implementation "
+                    "COMPACT RECOVERY: Return one compact, complete source file as JSON only. Keep the implementation "
                     "within about 1,200 tokens. Move page sections and reusable UI into their own "
                     "planned modules and import them; do not inline the whole application. "
                     "Escape all JSON string characters correctly.\n"
