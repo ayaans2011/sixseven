@@ -478,7 +478,6 @@ def _fallback_project_manifest(prompt: str):
 def _deterministic_project_file(path: str, prompt: str):
     """Return tiny, safe bootstrap files without spending an AI completion."""
     normalized = str(path or "").replace("\\", "/").lower()
-    text = str(prompt or "").lower()
     if normalized == "package.json":
         return json.dumps({
             "name": "zeroaxis-generated-project",
