@@ -37,14 +37,16 @@ MAX_HTML_CHARS = 400_000
 MAX_REVISION_INPUT_CHARS = 60_000
 MAX_SANDBOX_RUNS_PER_DAY = 1
 MAX_VISUAL_INSPECTION_BATCHES_PER_DAY = 3
-HTML_GENERATION_COST = 2_000
-HTML_REVISION_COST = 800
-MULTIFILE_GENERATION_COST = 5_000
-MULTIFILE_REVISION_COST = 1_500
-VISUAL_INSPECTION_COST = 300
-AI_PLAN_COST = 300
-LIVE_PREVIEW_COST = 300
-BROWSER_TEST_COST = 500
+# Customer prices are rupee-denominated milli-credits (1,000 = ₹1.00).
+# Keep reductions modest until real provider/sandbox cost data is available.
+HTML_GENERATION_COST = 1_800
+HTML_REVISION_COST = 700
+MULTIFILE_GENERATION_COST = 4_500
+MULTIFILE_REVISION_COST = 1_300
+VISUAL_INSPECTION_COST = 250
+AI_PLAN_COST = 250
+LIVE_PREVIEW_COST = 250
+BROWSER_TEST_COST = 400
 
 
 def _complexity_multiplier(prompt: str = "", file_count: int = 1) -> int:
@@ -1031,11 +1033,11 @@ async def create_agent_project_preview(project_id: str, user: dict = Depends(get
         await _refund_ai_credits(user, LIVE_PREVIEW_COST, preview_operation_id, "Live preview is not configured")
         raise HTTPException(status_code=503, detail=str(exc))
     except DaytonaBuildError as exc:
-        await _refund_ai_credits(user, 3_000, preview_operation_id, "Live preview build failed")
+        await _refund_ai_credits(user, LIVE_PREVIEW_COST, preview_operation_id, "Live preview build failed")
         logger.warning("Daytona project build failed for project_id=%s: %s", project_id, str(exc)[:300])
         raise HTTPException(status_code=409, detail=str(exc))
     except DaytonaPreviewError as exc:
-        await _refund_ai_credits(user, 3_000, preview_operation_id, "Live preview failed")
+        await _refund_ai_credits(user, LIVE_PREVIEW_COST, preview_operation_id, "Live preview failed")
         logger.warning("Daytona preview failed for project_id=%s: %s", project_id, str(exc)[:300])
         raise HTTPException(status_code=502, detail=str(exc))
     except Exception:
