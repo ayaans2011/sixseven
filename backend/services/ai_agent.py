@@ -211,7 +211,7 @@ def validate_project_files(raw: str) -> Dict[str, str]:
     if html_path and package_path:
         html = cleaned[html_path]
         script_refs = re.findall(
-            r"<script\\b[^>]*?\\bsrc\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"][^>]*>",
+            r"<script\b[^>]*?\bsrc\s*=\s*['\"]([^'\"]+)['\"][^>]*>",
             html,
             flags=re.IGNORECASE,
         )
@@ -249,7 +249,7 @@ def validate_project_files(raw: str) -> Dict[str, str]:
                 'createRoot(rootElement).render(<React.StrictMode><App /></React.StrictMode>);',
                 "",
             ])
-            cleaned[local_ref] = "\\n".join(import_lines)
+            cleaned[local_ref] = "\n".join(import_lines)
             logger.warning("Repaired missing React entry point during project validation: %s", local_ref)
             break
     return cleaned
