@@ -102,9 +102,9 @@ def test_generate_project_files_recovers_one_complete_fenced_source_file(monkeyp
     usage = {"input_tokens": 3, "output_tokens": 4, "total_tokens": 7}
     fenced_source = "```jsx" + chr(10) + "export function HomeIcon(){ return <svg aria-hidden='true' />; }" + chr(10) + "```"
     responses = iter([
-        ('{"files":{"index.html":"HTML entry","src/components/icons.jsx":"Icon components"}}', usage, "sarvam-fallback", "glm5.3"),
-        ('{"files":{"index.html":"<!doctype html><html><body>App</body></html>"}}', usage, "sarvam-fallback", "glm5.3"),
-        (fenced_source, usage, "sarvam-fallback", "glm5.3"),
+        ('{"files":{"index.html":"HTML entry","src/components/icons.jsx":"Icon components"}}', usage, "velona-fallback", "glm5.3"),
+        ('{"files":{"index.html":"<!doctype html><html><body>App</body></html>"}}', usage, "velona-fallback", "glm5.3"),
+        (fenced_source, usage, "velona-fallback", "glm5.3"),
     ])
     monkeypatch.setattr(ai_agent, "_request_project_json", lambda prompt, *args, **kwargs: next(responses))
 
@@ -628,93 +628,91 @@ def test_generate_project_files_skips_checkpointed_files(monkeypatch):
     assert len(calls) == 1
 
 
-def test_sarvam_sdk_fallback_uses_configured_model(monkeypatch):
-    import sys
+def test_velona_fallback_uses_configured_model(monkeypatch):
     from types import SimpleNamespace
     import services.ai_agent as ai_agent
 
-    monkeypatch.setenv("AI_ALLOW_SARVAM_FALLBACK", "true")
-    monkeypatch.setenv("SARVAM_API_KEY", "sarvam-test-key")
-    monkeypatch.setenv("SARVAM_MODEL", "glm5.3")
+    monkeypatch.setenv("AI_ALLOW_VELONA_FALLBACK", "true")
+    monkeypatch.setenv("VELONA_API_KEY", "velona-test-key")
+    monkeypatch.setenv("VELONA_MODEL", "deepseek/deepseek-v4-flash")
+    monkeypatch.setenv("VELONA_BASE_URL", "https://velona.in/v1")
     captured = {}
 
-    class FakeSarvamAI:
-        def __init__(self, api_subscription_key):
-            captured["key"] = api_subscription_key
-            self.chat = SimpleNamespace(completions_v2=self.complete)
+    class FakeResponse:
+        status_code = 200
+        headers = {}
 
-        def complete(self, **kwargs):
-            captured["request"] = kwargs
-            return SimpleNamespace(model_dump=lambda: {
-                "choices": [{"message": {"content": '{"files":{"index.html":"<html>Sarvam</html>"}}'}, "finish_reason": "stop"}],
+        @staticmethod
+        def json():
+            return {
+                "choices": [{"message": {"content": '{"files":{"index.html":"<html>Velona</html>"}}'}, "finish_reason": "stop"}],
                 "usage": {"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5},
-            })
+            }
 
-    monkeypatch.setitem(sys.modules, "sarvamai", SimpleNamespace(SarvamAI=FakeSarvamAI))
-    response, model = ai_agent._request_sarvam_fallback("Build a site", "Return JSON", 6000)
+    def fake_post(url, **kwargs):
+        captured["url"] = url
+        captured.update(kwargs)
+        return FakeResponse()
+
+    monkeypatch.setattr(ai_agent.requests, "post", fake_post)
+    response, model = ai_agent._request_velona_fallback("Build a site", "Return JSON", 6000)
 
     assert response.status_code == 200
     assert response.json()["choices"][0]["message"]["content"].startswith('{"files"')
-    assert model == "glm5.3"
-    assert captured["key"] == "sarvam-test-key"
-    assert captured["request"]["max_tokens"] == 6000
-    assert captured["request"]["reasoning_effort"] == "low"
+    assert model == "deepseek/deepseek-v4-flash"
+    assert captured["url"] == "https://velona.in/v1/chat/completions"
+    assert captured["headers"]["Authorization"] == "Bearer velona-test-key"
+    assert captured["json"]["max_tokens"] == 6000
 
 
-def test_sarvam_fallback_is_opt_in_and_requires_key(monkeypatch):
+def test_velona_fallback_requires_key_and_can_be_disabled(monkeypatch):
     import services.ai_agent as ai_agent
 
-    monkeypatch.delenv("AI_ALLOW_SARVAM_FALLBACK", raising=False)
-    monkeypatch.delenv("SARVAM_API_KEY", raising=False)
-    assert ai_agent.sarvam_fallback_enabled() is False
-    monkeypatch.setenv("AI_ALLOW_SARVAM_FALLBACK", "true")
-    assert ai_agent.sarvam_fallback_enabled() is False
+    monkeypatch.delenv("AI_ALLOW_VELONA_FALLBACK", raising=False)
+    monkeypatch.delenv("VELONA_API_KEY", raising=False)
+    assert ai_agent.velona_fallback_enabled() is False
+    monkeypatch.setenv("VELONA_API_KEY", "velona-test-key")
+    assert ai_agent.velona_fallback_enabled() is True
+    monkeypatch.setenv("AI_ALLOW_VELONA_FALLBACK", "false")
+    assert ai_agent.velona_fallback_enabled() is False
 
 
-def test_aicredits_rate_limit_falls_back_to_sarvam(monkeypatch):
-    import sys
+def test_aicredits_rate_limit_falls_back_to_velona(monkeypatch):
     from types import SimpleNamespace
     import services.ai_agent as ai_agent
 
     monkeypatch.setenv("AI_PROVIDER", "aicredits")
     monkeypatch.setenv("AICREDITS_API_KEY", "primary-test-key")
     monkeypatch.setenv("AICREDITS_MODEL", "test-primary")
-    monkeypatch.setenv("AI_ALLOW_SARVAM_FALLBACK", "true")
-    monkeypatch.setenv("SARVAM_API_KEY", "sarvam-test-key")
-    monkeypatch.setenv("SARVAM_MODEL", "glm5.3")
+    monkeypatch.setenv("AI_ALLOW_VELONA_FALLBACK", "true")
+    monkeypatch.setenv("VELONA_API_KEY", "velona-test-key")
+    monkeypatch.setenv("VELONA_MODEL", "deepseek/deepseek-v4-flash")
 
-    monkeypatch.setattr(
-        ai_agent.requests,
-        "post",
-        lambda *_args, **_kwargs: SimpleNamespace(
-            status_code=429, headers={"Retry-After": "1"},
-            json=lambda: {"error": {"message": "rate limited"}},
-        ),
-    )
+    responses = iter([
+        SimpleNamespace(status_code=429, headers={"Retry-After": "1"},
+                        json=lambda: {"error": {"message": "rate limited"}}),
+        SimpleNamespace(status_code=200, headers={},
+                        json=lambda: {"choices": [{
+                            "finish_reason": "stop",
+                            "message": {"content": '{"files":{"index.html":"<html>Velona recovered</html>"}}'},
+                        }], "usage": {"prompt_tokens": 3, "completion_tokens": 5, "total_tokens": 8}}),
+    ])
+    calls = []
 
-    class FakeSarvamAI:
-        def __init__(self, api_subscription_key):
-            assert api_subscription_key == "sarvam-test-key"
-            self.chat = SimpleNamespace(completions_v2=self.complete)
+    def fake_post(url, **kwargs):
+        calls.append((url, kwargs))
+        return next(responses)
 
-        def complete(self, **kwargs):
-            return SimpleNamespace(model_dump=lambda: {
-                "choices": [{
-                    "finish_reason": "stop",
-                    "message": {"content": '{"files":{"index.html":"<html>Sarvam recovered</html>"}}'},
-                }],
-                "usage": {"prompt_tokens": 3, "completion_tokens": 5, "total_tokens": 8},
-            })
-
-    monkeypatch.setitem(sys.modules, "sarvamai", SimpleNamespace(SarvamAI=FakeSarvamAI))
+    monkeypatch.setattr(ai_agent.requests, "post", fake_post)
     content, usage, provider, model = ai_agent._request_project_json(
         "Create a small website", return_usage=True
     )
 
-    assert "Sarvam recovered" in content
-    assert provider == "sarvam-fallback"
-    assert model == "glm5.3"
+    assert "Velona recovered" in content
+    assert provider == "velona-fallback"
+    assert model == "deepseek/deepseek-v4-flash"
     assert usage["total_tokens"] == 8
+    assert calls[1][0] == "https://velona.in/v1/chat/completions"
 
 
 def test_invalid_react_manifest_uses_deterministic_plan_without_second_paid_plan_call(monkeypatch):
