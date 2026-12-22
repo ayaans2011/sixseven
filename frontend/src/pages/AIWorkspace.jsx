@@ -17,7 +17,7 @@ export function estimateMultiFileGenerationCost(prompt = "") {
   ];
   for (const terms of groups) if (terms.some((term) => value.includes(term))) score += 2;
   const multiplier = score >= 6 ? 6 : score >= 4 ? 4 : score >= 2 ? 2 : 1;
-  return { multiplier, amount: 5 * multiplier };
+  return { multiplier, amount: 4.5 * multiplier };
 }
 
 
@@ -1240,7 +1240,7 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
               {mode === "multi_file" && (
                 <label className="flex items-start gap-2 rounded-sm border border-[#DCE6F2] bg-[#F7FAFE] p-3 text-xs text-gray-700">
                   <input type="checkbox" checked={autonomousBuildMode} onChange={(event) => setAutonomousBuildMode(event.target.checked)} className="mt-0.5" />
-                  <span><strong className="block text-sm text-gray-900">Autonomous build mode</strong>Plan first, generate the project, launch a live preview (3 credits), run browser checks, and queue bounded repair if checks fail. Planning and repair may use additional credits.</span>
+                  <span><strong className="block text-sm text-gray-900">Autonomous build mode</strong>Plan first, generate the project, launch a live preview (₹0.25), run browser checks, and queue bounded repair if checks fail. Planning and repair may use additional credits.</span>
                 </label>
               )}
               <button type="button" onClick={planProject} data-testid="ai-plan-button" disabled={planning || loading || prompt.trim().length < 30} className="w-full min-h-10 flex items-center justify-center gap-2 border border-[#00509E] text-[#00509E] hover:bg-blue-50 disabled:opacity-50 text-sm font-semibold rounded-sm px-4 py-2">
@@ -1251,21 +1251,21 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
                 {loading ? <><Loader2 size={16} className="animate-spin" /> Generating project…</> : <><Sparkles size={16} /> Generate {mode === "multi_file" ? "full project" : "website"} <ArrowUpRight size={16} /></>}
               </button>
               <div className="rounded-sm border border-[#E5E7EB] bg-[#F8F9FA] p-3 space-y-2" data-testid="ai-task-pricing">
-                <div className="text-xs font-semibold text-gray-800">Task pricing · 1 credit = ₹1</div>
+                <div className="text-xs font-semibold text-gray-800">Task pricing · all prices in INR</div>
                 <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-gray-600">
-                  <span>Project plan</span><span className="text-right">₹0.30</span>
-                  <span>Simple website</span><span className="text-right">from ₹2.00</span>
-                  <span>Full project</span><span className="text-right">from ₹5.00</span>
-                  <span>HTML revision</span><span className="text-right">₹0.80</span>
-                  <span>Full-project revision / repair</span><span className="text-right">from ₹1.50</span>
-                  <span>Live preview</span><span className="text-right">₹0.30</span>
-                  <span>Visual inspection</span><span className="text-right">₹0.30 / screenshot</span>
-                  <span>Browser smoke test</span><span className="text-right">₹0.50</span>
+                  <span>Project plan</span><span className="text-right">₹0.25</span>
+                  <span>Simple website</span><span className="text-right">from ₹1.80</span>
+                  <span>Full project</span><span className="text-right">from ₹4.50</span>
+                  <span>HTML revision</span><span className="text-right">₹0.70</span>
+                  <span>Full-project revision / repair</span><span className="text-right">from ₹1.30</span>
+                  <span>Live preview</span><span className="text-right">₹0.25</span>
+                  <span>Visual inspection</span><span className="text-right">₹0.25 / screenshot</span>
+                  <span>Browser smoke test</span><span className="text-right">₹0.40</span>
                 </div>
                 {mode === "multi_file" && <p className="text-[11px] font-semibold text-gray-700" data-testid="ai-generation-estimate">Current prompt estimate: ₹{generationEstimate.amount.toFixed(2)} ({generationEstimate.multiplier}× workload tier). This amount is checked before generation starts.</p>}
                 <p className="text-[10px] leading-relaxed text-gray-500">The estimate updates as you edit your prompt. Your wallet is charged only if it can cover the full task cost; an insufficient balance is not deducted.</p>
               </div>
-              {(adminTesting || walletUnlimited) ? <p className="text-xs text-emerald-700">Admin testing: customer credit limits are bypassed for this admin account. External AI-provider and infrastructure limits still apply.</p> : <div className="rounded-sm border border-blue-100 bg-blue-50 p-3 space-y-2" data-testid="ai-credit-wallet"><div className="flex items-center justify-between gap-2"><span className="flex items-center gap-2 text-sm font-semibold text-gray-800"><Wallet size={16} /> AI credit balance</span><span className="text-base font-bold text-[#00509E]" data-testid="ai-credit-balance">{creditBalance == null ? "Loading…" : `₹${creditBalance} credits`}</span></div><p className="text-xs text-gray-600">New customer welcome balance: ₹5 (5 credits). Purchased usage credits are added after payment verification.</p><div className="space-y-2"><label className="block text-xs font-medium text-gray-700" htmlFor="ai-credit-topup-amount">Choose your recharge amount (₹)</label><input id="ai-credit-topup-amount" data-testid="ai-credit-topup-amount" type="number" min="10" max="50000" step="1" value={topupAmount} onChange={(event) => setTopupAmount(event.target.value)} className="w-full rounded-sm border border-gray-300 px-3 py-2 text-sm" /><p className="text-xs text-gray-600">₹100 adds 100 credits (1 credit = ₹1). Recharge above ₹500 receives an extra 10% bonus. Minimum ₹10.</p><div className="rounded-sm border border-gray-200 bg-white p-3 space-y-2" data-testid="ai-payment-methods">
+              {(adminTesting || walletUnlimited) ? <p className="text-xs text-emerald-700">Admin testing: customer credit limits are bypassed for this admin account. External AI-provider and infrastructure limits still apply.</p> : <div className="rounded-sm border border-blue-100 bg-blue-50 p-3 space-y-2" data-testid="ai-credit-wallet"><div className="flex items-center justify-between gap-2"><span className="flex items-center gap-2 text-sm font-semibold text-gray-800"><Wallet size={16} /> AI credit balance</span><span className="text-base font-bold text-[#00509E]" data-testid="ai-credit-balance">{creditBalance == null ? "Loading…" : `₹${Number(creditBalance).toFixed(2)} available`}</span></div><p className="text-xs text-gray-600">New customer welcome balance: ₹5.00. Wallet funds are added after payment verification.</p><div className="space-y-2"><label className="block text-xs font-medium text-gray-700" htmlFor="ai-credit-topup-amount">Choose your recharge amount (₹)</label><input id="ai-credit-topup-amount" data-testid="ai-credit-topup-amount" type="number" min="10" max="50000" step="1" value={topupAmount} onChange={(event) => setTopupAmount(event.target.value)} className="w-full rounded-sm border border-gray-300 px-3 py-2 text-sm" /><p className="text-xs text-gray-600">₹100 adds ₹100.00 to your wallet. Recharge above ₹500 receives an extra 10% bonus. Minimum ₹10.</p><div className="rounded-sm border border-gray-200 bg-white p-3 space-y-2" data-testid="ai-payment-methods">
   <p className="text-xs font-semibold text-gray-800">Supported payment apps</p>
   <div className="flex flex-wrap gap-2">
     {["Google Pay", "PhonePe", "Paytm", "BHIM UPI", "Amazon Pay"].map((method) => <span key={method} className="rounded-full border border-gray-200 bg-gray-50 px-2.5 py-1 text-[11px] font-medium text-gray-700">{method}</span>)}
@@ -1354,7 +1354,7 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
                 <button type="button" onClick={reviseWithAI} disabled={revising || revisionInstruction.trim().length < 10} data-testid="ai-revise-button" className="w-full min-h-10 flex items-center justify-center gap-2 bg-[#00509E] text-white text-sm font-semibold rounded-sm px-4 py-2">
                   {revising ? <><Loader2 size={15} className="animate-spin" /> Updating…</> : <><Sparkles size={15} /> Improve website with AI</>}
                 </button>
-                {!adminTesting && <p className="text-xs text-gray-500">AI revision: 2 credits · project repair or multi-file revision: 5 credits · visual inspection: 1 credit per screenshot.</p>}
+                {!adminTesting && <p className="text-xs text-gray-500">AI revision: ₹0.70 · project repair or multi-file revision: from ₹1.30 per operation · visual inspection: ₹0.25 per screenshot.</p>}
               </section>
             )}
 
