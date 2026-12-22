@@ -500,8 +500,8 @@ def _deterministic_project_file(path: str, prompt: str):
             "  <script type=\"module\" src=\"/src/main.jsx\"></script>\n"
             "</body>\n</html>\n"
         )
-    if normalized in {"src/main.jsx", "src/main.tsx"}:
-        extension = "jsx" if normalized.endswith(".jsx") else "tsx"
+    if normalized == "src/main.jsx":
+        extension = "jsx"
         return (
             'import React from "react";\n'
             'import { createRoot } from "react-dom/client";\n'
