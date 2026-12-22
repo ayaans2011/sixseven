@@ -1021,6 +1021,14 @@ async def create_agent_project_preview(project_id: str, user: dict = Depends(get
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
+    # Persist safe deterministic bootstrap repairs so the editor and diagnostics
+    # show the same complete source map that is sent to the preview sandbox.
+    if files != (project.get("files") or {}):
+        await db.ai_projects.update_one(
+            {"_id": oid, "user_id": user["id"]},
+            {"$set": {"files": files, "updated_at": datetime.now(timezone.utc).isoformat()}},
+        )
+
     preview_operation_id = await _reserve_ai_credits(user, LIVE_PREVIEW_COST, "Live preview launch")
     try:
         result = await asyncio.to_thread(
