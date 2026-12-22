@@ -83,8 +83,7 @@ def _request_velona_fallback(prompt: str, system_prompt: str, output_budget: int
                     {"role": "user", "content": prompt},
                 ],
                 "temperature": 0.1,
-                "max_tokens": max(1024, min(int(output_budget), 16000)),
-                "response_format": {"type": "json_object"},
+                "max_completion_tokens": max(1024, min(int(output_budget), 16000)),
             },
             timeout=(10, 120),
         )
