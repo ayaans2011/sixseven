@@ -11,11 +11,11 @@ from routes.ai_credits import (
 def test_welcome_credits_and_custom_topup_formula_are_server_defined():
     from decimal import Decimal
 
-    assert WELCOME_MILLI == 50_000
-    assert _topup_credits_milli(Decimal("100.00")) == 800_000_000
-    assert _topup_credits_milli(Decimal("500.00")) == 4_000_000_000
-    assert _topup_credits_milli(Decimal("501.00")) == 4_408_800_000
-    assert _topup_credits_milli(Decimal("1000.00")) == 8_800_000_000
+    assert WELCOME_MILLI == 5_000
+    assert _topup_credits_milli(Decimal("100.00")) == 100_000
+    assert _topup_credits_milli(Decimal("500.00")) == 500_000
+    assert _topup_credits_milli(Decimal("501.00")) == 551_100
+    assert _topup_credits_milli(Decimal("1000.00")) == 1_100_000
 
 
 def test_only_database_admin_role_bypasses_customer_wallet():
