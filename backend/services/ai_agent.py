@@ -448,6 +448,7 @@ def _fallback_project_manifest(prompt: str):
     generated from the user's full requirements by the normal per-file generation
     pipeline. Keep the manifest deliberately small to avoid another paid planning call.
     """
+    text = str(prompt or "").lower()
     is_web = len(text.strip()) >= 60 and any(
         term in text for term in ("website", "web app", "web application", "e-commerce", "ecommerce", "landing page", "react", "vite", "html", "frontend")
     )
@@ -552,6 +553,7 @@ def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bo
     usage = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
     planned = None
     last_plan_error = None
+    used_deterministic_manifest = False
     # A deterministic fallback can be selected before any provider response exists.
     # Keep safe metadata for the subsequent per-file generation loop in that case.
     provider, model = "deterministic-web-plan", "fallback"
@@ -590,6 +592,7 @@ def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bo
                 fallback_manifest = _fallback_project_manifest(prompt)
                 if fallback_manifest:
                     planned = fallback_manifest
+                    used_deterministic_manifest = True
                     logger.warning(
                         "Agent generation manifest recovered with deterministic web plan: attempt=%s files=%s error_code=%s",
                         plan_attempt + 1, len(planned), error_code,
@@ -630,6 +633,7 @@ def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bo
             fallback_manifest = _fallback_project_manifest(prompt)
             if fallback_manifest:
                 planned = fallback_manifest
+                used_deterministic_manifest = True
                 last_plan_error = None
                 logger.warning(
                     "Agent generation manifest recovered with deterministic web plan: attempt=%s files=%s error_code=%s",
@@ -650,7 +654,7 @@ def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bo
         if not isinstance(path, str) or not isinstance(purpose, str):
             raise HTTPException(status_code=502, detail="The AI returned an invalid project file plan.")
         deterministic_content = _deterministic_project_file(path, prompt)
-        if deterministic_content is not None:
+        if used_deterministic_manifest and deterministic_content is not None:
             files[path] = deterministic_content
             if on_file_complete:
                 on_file_complete(path, deterministic_content, dict(files))
