@@ -322,7 +322,7 @@ def _request_project_json(prompt: str, max_output_tokens: int | None = None, ret
         else:
             raise HTTPException(status_code=500, detail="Unsupported AI_PROVIDER.")
         # Keep the configured provider primary and use Velona only as a secondary fallback.
-        if response.status_code >= 400 and velona_fallback_enabled():
+        if (response.status_code in {402, 408, 429} or response.status_code >= 500) and velona_fallback_enabled():
             logger.warning("Provider fallback: attempting Velona after provider=%s status=%s", provider, response.status_code)
             velona_response, velona_model = _request_velona_fallback(prompt, system_prompt, output_budget)
             if velona_response is not None and velona_response.status_code < 400:
@@ -348,7 +348,7 @@ def _request_project_json(prompt: str, max_output_tokens: int | None = None, ret
             if provider == "aicredits" and response.status_code == 403:
                 raise HTTPException(status_code=403, detail="Project generation is temporarily unavailable. Please try again later.")
             if provider == "aicredits" and response.status_code == 404:
-                raise HTTPException(status_code=503, detail=f"The AI service is temporarily unavailable. Please try again later.")
+                raise HTTPException(status_code=503, detail=f"AICredits model '{model}' is unavailable. Check AICREDITS_MODEL against /v1/models.")
             if response.status_code == 429:
                 retry_after = response.headers.get("Retry-After", "60")
                 try:
