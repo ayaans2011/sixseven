@@ -37,12 +37,14 @@ MAX_HTML_CHARS = 400_000
 MAX_REVISION_INPUT_CHARS = 60_000
 MAX_SANDBOX_RUNS_PER_DAY = 1
 MAX_VISUAL_INSPECTION_BATCHES_PER_DAY = 3
-HTML_GENERATION_COST = 5_000
-HTML_REVISION_COST = 2_000
-MULTIFILE_GENERATION_COST = 12_000
-MULTIFILE_REVISION_COST = 5_000
-VISUAL_INSPECTION_COST = 1_000
-AI_PLAN_COST = 1_000
+HTML_GENERATION_COST = 2_000
+HTML_REVISION_COST = 800
+MULTIFILE_GENERATION_COST = 5_000
+MULTIFILE_REVISION_COST = 1_500
+VISUAL_INSPECTION_COST = 300
+AI_PLAN_COST = 300
+LIVE_PREVIEW_COST = 300
+BROWSER_TEST_COST = 500
 
 
 def _complexity_multiplier(prompt: str = "", file_count: int = 1) -> int:
@@ -1017,7 +1019,7 @@ async def create_agent_project_preview(project_id: str, user: dict = Depends(get
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
-    preview_operation_id = await _reserve_ai_credits(user, 3_000, "Live preview launch")
+    preview_operation_id = await _reserve_ai_credits(user, LIVE_PREVIEW_COST, "Live preview launch")
     try:
         result = await asyncio.to_thread(
             create_daytona_preview,
@@ -1026,7 +1028,7 @@ async def create_agent_project_preview(project_id: str, user: dict = Depends(get
             project.get("preview_sandbox_id"),
         )
     except DaytonaNotConfigured as exc:
-        await _refund_ai_credits(user, 3_000, preview_operation_id, "Live preview is not configured")
+        await _refund_ai_credits(user, LIVE_PREVIEW_COST, preview_operation_id, "Live preview is not configured")
         raise HTTPException(status_code=503, detail=str(exc))
     except DaytonaBuildError as exc:
         await _refund_ai_credits(user, 3_000, preview_operation_id, "Live preview build failed")
@@ -1062,7 +1064,7 @@ async def create_agent_project_preview(project_id: str, user: dict = Depends(get
         "status": "created",
         "created_at": created_at,
         "lifetime_seconds": lifetime_seconds,
-        "preview_credit_charge_milli": 3_000,
+        "preview_credit_charge_milli": LIVE_PREVIEW_COST,
         "estimated_cost_inr": preview_cost,
         "cost_status": "configured_rate_estimate" if preview_cost is not None else "rate_not_configured",
     })
@@ -1445,13 +1447,19 @@ async def run_agent_project_browser_test(project_id: str, user: dict = Depends(g
     if tests_today >= MAX_DAYTONA_BROWSER_TESTS_PER_DAY:
         raise HTTPException(status_code=429, detail="Daily browser-test limit reached. Try again tomorrow.")
 
+    operation_id = await _reserve_ai_credits(user, BROWSER_TEST_COST, "Browser smoke test")
     try:
         result = await asyncio.to_thread(run_daytona_browser_tests, sandbox_id)
     except DaytonaNotConfigured as exc:
+        await _refund_ai_credits(user, BROWSER_TEST_COST, operation_id, "Browser test is not configured")
         raise HTTPException(status_code=503, detail=str(exc))
     except DaytonaPreviewError as exc:
+        await _refund_ai_credits(user, BROWSER_TEST_COST, operation_id, "Browser test failed")
         logger.warning("Daytona browser test failed for project_id=%s: %s", project_id, str(exc)[:200])
         raise HTTPException(status_code=502, detail=str(exc))
+    except Exception:
+        await _refund_ai_credits(user, BROWSER_TEST_COST, operation_id, "Browser test failed unexpectedly")
+        raise
 
     created_at = datetime.now(timezone.utc).isoformat()
     await db.ai_daytona_browser_runs.insert_one({

@@ -22,8 +22,10 @@ from security import get_current_user, audit_log
 router = APIRouter(prefix="/api/ai/credits", tags=["ai-credits"])
 logger = logging.getLogger("zeroaxis.ai_credits")
 
-WELCOME_MILLI = 50_000
-TOKEN_EQUIVALENTS_PER_RUPEE = 8_000
+WELCOME_MILLI = 5_000
+TOKEN_EQUIVALENTS_PER_RUPEE = 1
+CREDIT_SCHEMA_VERSION = 2
+LEGACY_CREDITS_PER_RUPEE = 8_000
 BONUS_THRESHOLD_INR = Decimal('500')
 BONUS_RATE = Decimal('0.10')
 MIN_TOPUP_INR = Decimal('10')
@@ -62,6 +64,7 @@ async def ensure_wallet(user_id: str):
                 "user_id": user_id,
                 "balance_milli": WELCOME_MILLI,
                 "welcome_granted": True,
+                "credit_schema_version": CREDIT_SCHEMA_VERSION,
                 "created_at": _now(),
                 "updated_at": _now(),
             }},
@@ -79,7 +82,52 @@ async def ensure_wallet(user_id: str):
             }},
             upsert=True,
         )
-    return await db.ai_credit_wallets.find_one({"user_id": user_id})
+    wallet = await db.ai_credit_wallets.find_one({"user_id": user_id})
+    if wallet and int(wallet.get("credit_schema_version", 1)) < CREDIT_SCHEMA_VERSION:
+        # Convert legacy balances (8,000 old credits = ₹1) without losing
+        # stored value. Replace the old welcome grant with the new ₹5 grant.
+        client = get_client()
+        async with await client.start_session() as session:
+            async with session.start_transaction():
+                current = await db.ai_credit_wallets.find_one({"user_id": user_id}, session=session)
+                if current and int(current.get("credit_schema_version", 1)) < CREDIT_SCHEMA_VERSION:
+                    old_balance = int(current.get("balance_milli", 0) or 0)
+                    welcome_delta = WELCOME_MILLI if current.get("welcome_granted") else 0
+                    converted = int((Decimal(old_balance) / Decimal(LEGACY_CREDITS_PER_RUPEE)
+                                     + Decimal(welcome_delta)
+                                     - (Decimal(50_000) / Decimal(LEGACY_CREDITS_PER_RUPEE)
+                                        if welcome_delta else Decimal(0))).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+                    legacy_rows = await db.ai_credit_ledger.find(
+                        {"user_id": user_id}, {"_id": 1, "delta_milli": 1, "status": 1}, session=session
+                    ).to_list(length=None)
+                    for row in legacy_rows:
+                        if row.get("status") == "welcome":
+                            new_delta = WELCOME_MILLI
+                        else:
+                            new_delta = int((Decimal(int(row.get("delta_milli", 0) or 0))
+                                             / Decimal(LEGACY_CREDITS_PER_RUPEE)).quantize(
+                                                 Decimal("1"), rounding=ROUND_HALF_UP))
+                        await db.ai_credit_ledger.update_one(
+                            {"_id": row["_id"]}, {"$set": {"delta_milli": new_delta}}, session=session
+                        )
+                    pending_rows = await db.ai_credit_topups.find(
+                        {"user_id": user_id, "status": "pending"}, {"_id": 1, "credits_milli": 1}, session=session
+                    ).to_list(length=None)
+                    for row in pending_rows:
+                        converted_topup = int((Decimal(int(row.get("credits_milli", 0) or 0))
+                                               / Decimal(LEGACY_CREDITS_PER_RUPEE)).quantize(
+                                                   Decimal("1"), rounding=ROUND_HALF_UP))
+                        await db.ai_credit_topups.update_one(
+                            {"_id": row["_id"]}, {"$set": {"credits_milli": converted_topup}}, session=session
+                        )
+                    await db.ai_credit_wallets.update_one(
+                        {"user_id": user_id, "$or": [{"credit_schema_version": {"$lt": CREDIT_SCHEMA_VERSION}}, {"credit_schema_version": {"$exists": False} }]},
+                        {"$set": {"balance_milli": max(0, converted),
+                                  "credit_schema_version": CREDIT_SCHEMA_VERSION,
+                                  "updated_at": _now()}}, session=session
+                    )
+        wallet = await db.ai_credit_wallets.find_one({"user_id": user_id})
+    return wallet
 
 
 async def get_balance_milli(user_id: str) -> int:
@@ -259,7 +307,7 @@ async def wallet(user: dict = Depends(get_current_user)):
     offer_row = await get_db().ai_credit_settings.find_one({"key": "topup_offer"}, {"_id": 0})
     offer = offer_row.get("value", {}) if offer_row else {}
     return {"is_admin": False, "unlimited": False, "balance": round(balance / 1000, 3),
-            "welcome_credits": 50, "token_equivalents_per_rupee": TOKEN_EQUIVALENTS_PER_RUPEE,
+            "welcome_credits": 5, "token_equivalents_per_rupee": TOKEN_EQUIVALENTS_PER_RUPEE,
             "bonus_threshold_inr": float(offer.get("threshold_inr", BONUS_THRESHOLD_INR)),
             "bonus_rate_percent": float(offer.get("bonus_percent", 10)),
             "bonus_enabled": bool(offer.get("enabled", True)),
