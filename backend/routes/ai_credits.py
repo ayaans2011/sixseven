@@ -121,7 +121,7 @@ async def ensure_wallet(user_id: str):
                             {"_id": row["_id"]}, {"$set": {"credits_milli": converted_topup}}, session=session
                         )
                     await db.ai_credit_wallets.update_one(
-                        {"user_id": user_id, "credit_schema_version": {"$lt": CREDIT_SCHEMA_VERSION}},
+                        {"user_id": user_id, "$or": [{"credit_schema_version": {"$lt": CREDIT_SCHEMA_VERSION}}, {"credit_schema_version": {"$exists": False} }]},
                         {"$set": {"balance_milli": max(0, converted),
                                   "credit_schema_version": CREDIT_SCHEMA_VERSION,
                                   "updated_at": _now()}}, session=session
