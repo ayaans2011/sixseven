@@ -235,7 +235,6 @@ def validate_project_files(raw: str) -> Dict[str, str]:
                     detail="The project entry point is missing and no src/App component was generated. Please regenerate the project.",
                 )
             app_ext = app_path.rsplit(".", 1)[-1]
-            entry_ext = "tsx" if local_ref.endswith(".tsx") else "jsx"
             import_lines = [
                 'import React from "react";',
                 'import { createRoot } from "react-dom/client";',
