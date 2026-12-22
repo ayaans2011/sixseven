@@ -56,56 +56,48 @@ def resolve_provider_model(provider: str, legacy_model: str = "") -> str:
     return legacy_model
 
 
-def sarvam_fallback_enabled() -> bool:
-    """Sarvam is an opt-in final backup; it requires a private API key."""
-    enabled = os.environ.get("AI_ALLOW_SARVAM_FALLBACK", "").strip().lower() in {"1", "true", "yes"}
-    return bool(enabled and os.environ.get("SARVAM_API_KEY", "").strip())
+def velona_fallback_enabled() -> bool:
+    """Velona is the configured OpenAI-compatible secondary provider."""
+    enabled = os.environ.get("AI_ALLOW_VELONA_FALLBACK", "true").strip().lower() in {"1", "true", "yes"}
+    return bool(enabled and os.environ.get("VELONA_API_KEY", "").strip())
 
 
-class _SarvamFallbackResponse:
-    """Small requests-like wrapper so existing provider parsing stays consistent."""
-    def __init__(self, payload: dict, status_code: int = 200):
-        self._payload = payload
-        self.status_code = status_code
-        self.headers = {}
-
-    def json(self):
-        return self._payload
-
-
-def _request_sarvam_fallback(prompt: str, system_prompt: str, output_budget: int):
-    """Call Sarvam Token Factory through its official Python SDK."""
-    if not sarvam_fallback_enabled():
+def _request_velona_fallback(prompt: str, system_prompt: str, output_budget: int):
+    """Call Velona's OpenAI-compatible chat-completions endpoint."""
+    if not velona_fallback_enabled():
         return None, None
-    model = os.environ.get("SARVAM_MODEL", "glm5.3").strip() or "glm5.3"
+    model = os.environ.get("VELONA_MODEL", "deepseek/deepseek-v4-flash").strip() or "deepseek/deepseek-v4-flash"
+    base_url = os.environ.get("VELONA_BASE_URL", "https://velona.in/v1").strip().rstrip("/")
+    endpoint = base_url if base_url.endswith("/chat/completions") else f"{base_url}/chat/completions"
     try:
-        from sarvamai import SarvamAI
-
-        client = SarvamAI(api_subscription_key=os.environ["SARVAM_API_KEY"].strip())
-        result = client.chat.completions_v2(
-            model=model,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": prompt},
-            ],
-            max_tokens=max(1024, min(int(output_budget), 8192)),
-            reasoning_effort="low",
+        response = requests.post(
+            endpoint,
+            headers={
+                "Authorization": f"Bearer {os.environ['VELONA_API_KEY'].strip()}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": prompt},
+                ],
+                "temperature": 0.1,
+                "max_tokens": max(1024, min(int(output_budget), 16000)),
+                "response_format": {"type": "json_object"},
+            },
+            timeout=(10, 120),
         )
-        if hasattr(result, "model_dump"):
-            payload = result.model_dump()
-        elif hasattr(result, "dict"):
-            payload = result.dict()
+        if response.status_code < 400:
+            logger.info("Provider fallback succeeded: provider=Velona model=%s", model)
         else:
-            payload = result
-        if not isinstance(payload, dict):
-            raise TypeError("Sarvam SDK returned an unexpected response type")
-        logger.info("Provider fallback succeeded: provider=Sarvam model=%s", model)
-        return _SarvamFallbackResponse(payload), model
-    except Exception as exc:
-        # Never log request content, API keys, or provider response bodies.
-        logger.error("Provider fallback failed: provider=Sarvam model=%s error_type=%s",
+            logger.warning("Provider fallback failed: provider=Velona model=%s status=%s", model, response.status_code)
+        return response, model
+    except requests.RequestException as exc:
+        # Never log request content, credentials, or provider response bodies.
+        logger.error("Provider fallback transport failure: provider=Velona model=%s error_type=%s",
                      model, type(exc).__name__)
-        return _SarvamFallbackResponse({}, status_code=502), model
+        return None, model
 
 
 ALLOWED_SUFFIXES = {".mjs", ".cjs", ".scss", ".sass", ".vue", ".svelte", ".mdx", ".prisma", ".graphql", ".gql", ".html", ".css", ".js", ".jsx", ".ts", ".tsx", ".json", ".md", ".svg", ".txt", ".py", ".toml", ".yaml", ".yml", ".xml", ".ini", ".cfg", ".go", ".java", ".kt", ".swift", ".rs", ".c", ".h", ".cpp", ".hpp", ".cs", ".php", ".rb", ".sql", ".mod", ".gradle", ".properties"}
@@ -330,18 +322,18 @@ def _request_project_json(prompt: str, max_output_tokens: int | None = None, ret
                     )
         else:
             raise HTTPException(status_code=500, detail="Unsupported AI_PROVIDER.")
-        # Sarvam is the sole secondary provider. Keep the configured provider primary.
-        if response.status_code >= 400 and sarvam_fallback_enabled():
-            logger.warning("Provider fallback: attempting Sarvam after provider=%s status=%s", provider, response.status_code)
-            sarvam_response, sarvam_model = _request_sarvam_fallback(prompt, system_prompt, output_budget)
-            if sarvam_response is not None and sarvam_response.status_code < 400:
-                response = sarvam_response
-                provider = "sarvam-fallback"
-                model = sarvam_model
+        # Keep the configured provider primary and use Velona only as a secondary fallback.
+        if response.status_code >= 400 and velona_fallback_enabled():
+            logger.warning("Provider fallback: attempting Velona after provider=%s status=%s", provider, response.status_code)
+            velona_response, velona_model = _request_velona_fallback(prompt, system_prompt, output_budget)
+            if velona_response is not None and velona_response.status_code < 400:
+                response = velona_response
+                provider = "velona-fallback"
+                model = velona_model
             else:
-                logger.error("Provider fallback failed: provider=Sarvam model=%s", sarvam_model)
+                logger.error("Provider fallback failed: provider=Velona model=%s", velona_model)
         elif response.status_code >= 400:
-            logger.warning("Sarvam fallback skipped: not enabled or API key missing")
+            logger.warning("Velona fallback skipped: not enabled or API key missing")
 
         if response.status_code >= 400:
             # Never log prompts, credentials, or provider response bodies.
@@ -394,28 +386,28 @@ def _request_project_json(prompt: str, max_output_tokens: int | None = None, ret
                      "total_tokens": int(usage_data.get("total_tokens", 0) or 0)}
         if not usage["total_tokens"]:
             usage["total_tokens"] = usage["input_tokens"] + usage["output_tokens"]
-        if finish_reason == "length" and provider != "sarvam-fallback" and sarvam_fallback_enabled():
-            logger.warning("Primary provider output was truncated; trying Sarvam model=%s", os.environ.get("SARVAM_MODEL", "glm5.3"))
-            sarvam_response, sarvam_model = _request_sarvam_fallback(prompt, system_prompt, output_budget)
-            if sarvam_response is not None and sarvam_response.status_code < 400:
-                sarvam_payload = sarvam_response.json()
-                sarvam_choices = sarvam_payload.get("choices") or []
-                sarvam_choice = sarvam_choices[0] if sarvam_choices and isinstance(sarvam_choices[0], dict) else {}
-                sarvam_message = sarvam_choice.get("message") or {}
-                content = sarvam_message.get("content", "")
-                finish_reason = sarvam_choice.get("finish_reason")
-                sarvam_usage = sarvam_payload.get("usage") or {}
+        if finish_reason == "length" and provider != "velona-fallback" and velona_fallback_enabled():
+            logger.warning("Primary provider output was truncated; trying Velona model=%s", os.environ.get("VELONA_MODEL", "deepseek/deepseek-v4-flash"))
+            velona_response, velona_model = _request_velona_fallback(prompt, system_prompt, output_budget)
+            if velona_response is not None and velona_response.status_code < 400:
+                velona_payload = velona_response.json()
+                velona_choices = velona_payload.get("choices") or []
+                velona_choice = velona_choices[0] if velona_choices and isinstance(velona_choices[0], dict) else {}
+                velona_message = velona_choice.get("message") or {}
+                content = velona_message.get("content", "")
+                finish_reason = velona_choice.get("finish_reason")
+                velona_usage = velona_payload.get("usage") or {}
                 usage = {
-                    "input_tokens": int(sarvam_usage.get("prompt_tokens", 0) or 0),
-                    "output_tokens": int(sarvam_usage.get("completion_tokens", 0) or 0),
-                    "total_tokens": int(sarvam_usage.get("total_tokens", 0) or 0),
+                    "input_tokens": int(velona_usage.get("prompt_tokens", 0) or 0),
+                    "output_tokens": int(velona_usage.get("completion_tokens", 0) or 0),
+                    "total_tokens": int(velona_usage.get("total_tokens", 0) or 0),
                 }
                 if not usage["total_tokens"]:
                     usage["total_tokens"] = usage["input_tokens"] + usage["output_tokens"]
-                provider = "sarvam-fallback"
-                model = sarvam_model
+                provider = "velona-fallback"
+                model = velona_model
             else:
-                logger.error("Sarvam could not recover truncated output: model=%s", sarvam_model)
+                logger.error("Velona could not recover truncated output: model=%s", velona_model)
         if finish_reason == "length":
             logger.warning("Agent provider output truncated: provider=%s model=%s finish_reason=%s output_tokens=%s output_budget=%s", provider, model, finish_reason, usage["output_tokens"], output_budget)
             raise HTTPException(status_code=502, detail="The AI response reached its output limit before the project was complete. The configured token ceiling was reached; use a smaller project request or a model with a larger output limit.")
