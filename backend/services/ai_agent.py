@@ -135,7 +135,7 @@ def _parse_json_object(raw: str):
             code = ord(char)
             if in_string and code < 0x20:
                 if char == "\n":
-                    repaired.append("\n")
+                    repaired.append("\\n")
                 elif char == "\r":
                     repaired.append("\\r")
                 elif char == "\t":
