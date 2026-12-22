@@ -209,7 +209,7 @@ def validate_project_files(raw: str) -> Dict[str, str]:
     # never fabricate a replacement application or silently mask missing functionality.
     html_path = next((path for path in cleaned if path.rsplit("/", 1)[-1].lower() == "index.html"), None)
     package_path = next((path for path in cleaned if path.rsplit("/", 1)[-1].lower() == "package.json"), None)
-    if html_path and package_path:
+    if html_path:
         html = cleaned[html_path]
         script_refs = re.findall(
             r"<script\b[^>]*?\bsrc\s*=\s*['\"]([^'\"]+)['\"][^>]*>",
@@ -231,9 +231,28 @@ def validate_project_files(raw: str) -> Dict[str, str]:
                 None,
             )
             if not app_path:
+                # Some generated plain-JavaScript projects contain app.js but omit
+                # package.json and the Vite/React entrypoint. In that case, point
+                # index.html at the real existing script instead of serving a
+                # guaranteed 404 for /src/main.jsx.
+                html_dir = PurePosixPath(html_path).parent
+                app_js_path = str(html_dir / "app.js") if str(html_dir) != "." else "app.js"
+                if not package_path and app_js_path in cleaned:
+                    cleaned[html_path] = re.sub(
+                        r"(<script\\b[^>]*?\\bsrc\\s*=\\s*['\\\"])/src/main\\.jsx(['\\\"][^>]*>)",
+                        r"\\1./app.js\\2",
+                        cleaned[html_path],
+                        count=1,
+                        flags=re.IGNORECASE,
+                    )
+                    logger.warning(
+                        "Redirected missing Vite entry to existing static app.js: %s",
+                        html_path,
+                    )
+                    break
                 raise HTTPException(
                     status_code=502,
-                    detail="The project entry point is missing and no src/App component was generated. Please regenerate the project.",
+                    detail="The project entry point is missing and no src/App component or compatible app.js was generated. Please regenerate the project.",
                 )
             app_ext = app_path.rsplit(".", 1)[-1]
             import_lines = [
