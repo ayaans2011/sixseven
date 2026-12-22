@@ -1141,8 +1141,8 @@ MAX_AUTONOMOUS_REPAIR_ATTEMPTS = 3
 def _clean_build_error(value: str, limit: int = 8000) -> str:
     """Remove terminal colour/control sequences while preserving compiler diagnostics."""
     text = str(value or "")
-    text = re.sub(r"\x1b\\[[0-?]*[ -/]*[@-~]", "", text)
-    text = re.sub(r"\x1b\\][^\x07]*(?:\x07|\x1b\\\\)", "", text)
+    text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", text)
+    text = re.sub(r"\x1b\][^\x07]*(?:\x07|\x1b\\)", "", text)
     text = "".join(char for char in text if char in "\n\r\t" or ord(char) >= 32)
     return text[:limit]
 
