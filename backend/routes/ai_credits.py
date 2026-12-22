@@ -160,7 +160,15 @@ async def charge_credits(user_id: str, milli: int, operation_id: str, descriptio
                     session=session,
                 )
                 if not changed.modified_count:
-                    raise HTTPException(status_code=402, detail="You have run out of AI credits. Top up your wallet to continue.")
+                    latest_wallet = await db.ai_credit_wallets.find_one({"user_id": user_id}, {"balance_milli": 1}, session=session)
+                    available_milli = int((latest_wallet or {}).get("balance_milli", 0) or 0)
+                    required = milli / 1000
+                    available = available_milli / 1000
+                    raise HTTPException(
+                        status_code=402,
+                        detail=(f"This task needs ₹{required:.2f}, but your wallet has ₹{available:.2f}. "
+                                "Your remaining credits are safe. Choose a smaller task or top up your wallet."),
+                    )
                 await db.ai_credit_ledger.insert_one({
                     "operation_id": operation_id, "user_id": user_id, "delta_milli": -milli,
                     "status": "charged", "description": description, "created_at": _now(),

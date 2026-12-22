@@ -7,6 +7,19 @@ import api, { formatApiErrorDetail } from "@/lib/api";
 // Keep relative asset URLs inside the isolated preview document.
 const PREVIEW_BASE = '<base href="https://zeroaxis-preview.invalid/">';
 
+export function estimateMultiFileGenerationCost(prompt = "") {
+  const value = String(prompt || "").toLowerCase();
+  let score = value.length > 1200 ? 2 : value.length > 500 ? 1 : 0;
+  const groups = [
+    ["backend", "database", "api", "authentication", "auth", "postgres", "mongodb", "payments"],
+    ["dashboard", "admin panel", "real-time", "realtime", "websocket", "role-based", "multi-tenant", "integration"],
+    ["e-commerce", "ecommerce", "booking", "workflow", "analytics", "multi-page", "multilingual", "upload"],
+  ];
+  for (const terms of groups) if (terms.some((term) => value.includes(term))) score += 2;
+  const multiplier = score >= 6 ? 6 : score >= 4 ? 4 : score >= 2 ? 2 : 1;
+  return { multiplier, amount: 5 * multiplier };
+}
+
 
 export function createVisualRepairRequest(report) {
   if (!report || !Array.isArray(report.findings)) return null;
@@ -286,6 +299,7 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
   const [prompt, setPrompt] = useState("");
   const [title, setTitle] = useState("");
   const [mode, setMode] = useState("multi_file");
+  const generationEstimate = useMemo(() => estimateMultiFileGenerationCost(prompt), [prompt]);
   const [autonomousBuildMode, setAutonomousBuildMode] = useState(false);
   const [project, setProject] = useState(null);
   const [projects, setProjects] = useState([]);
@@ -1248,7 +1262,8 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
                   <span>Visual inspection</span><span className="text-right">₹0.30 / screenshot</span>
                   <span>Browser smoke test</span><span className="text-right">₹0.50</span>
                 </div>
-                <p className="text-[10px] leading-relaxed text-gray-500">Full-project generation and repairs can cost more for complex projects. The server calculates the final workload tier before charging. Failed operations are refunded.</p>
+                {mode === "multi_file" && <p className="text-[11px] font-semibold text-gray-700" data-testid="ai-generation-estimate">Current prompt estimate: ₹{generationEstimate.amount.toFixed(2)} ({generationEstimate.multiplier}× workload tier). This amount is checked before generation starts.</p>}
+                <p className="text-[10px] leading-relaxed text-gray-500">The estimate updates as you edit your prompt. Your wallet is charged only if it can cover the full task cost; an insufficient balance is not deducted.</p>
               </div>
               {(adminTesting || walletUnlimited) ? <p className="text-xs text-emerald-700">Admin testing: customer credit limits are bypassed for this admin account. External AI-provider and infrastructure limits still apply.</p> : <div className="rounded-sm border border-blue-100 bg-blue-50 p-3 space-y-2" data-testid="ai-credit-wallet"><div className="flex items-center justify-between gap-2"><span className="flex items-center gap-2 text-sm font-semibold text-gray-800"><Wallet size={16} /> AI credit balance</span><span className="text-base font-bold text-[#00509E]" data-testid="ai-credit-balance">{creditBalance == null ? "Loading…" : `₹${creditBalance} credits`}</span></div><p className="text-xs text-gray-600">New customer welcome balance: ₹5 (5 credits). Purchased usage credits are added after payment verification.</p><div className="space-y-2"><label className="block text-xs font-medium text-gray-700" htmlFor="ai-credit-topup-amount">Choose your recharge amount (₹)</label><input id="ai-credit-topup-amount" data-testid="ai-credit-topup-amount" type="number" min="10" max="50000" step="1" value={topupAmount} onChange={(event) => setTopupAmount(event.target.value)} className="w-full rounded-sm border border-gray-300 px-3 py-2 text-sm" /><p className="text-xs text-gray-600">₹100 adds 100 credits (1 credit = ₹1). Recharge above ₹500 receives an extra 10% bonus. Minimum ₹10.</p><div className="rounded-sm border border-gray-200 bg-white p-3 space-y-2" data-testid="ai-payment-methods">
   <p className="text-xs font-semibold text-gray-800">Supported payment apps</p>
