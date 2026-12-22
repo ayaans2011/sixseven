@@ -126,7 +126,7 @@ def create_agent_plan(prompt: str) -> dict[str, Any]:
         else:
             raise HTTPException(status_code=500, detail="Unsupported AI_PROVIDER.")
         # Keep the configured provider primary and use Velona as the secondary fallback.
-        if response.status_code >= 400 and velona_fallback_enabled():
+        if (response.status_code in {402, 408, 429} or response.status_code >= 500) and velona_fallback_enabled():
             logger = logging.getLogger(__name__)
             logger.warning("Planning fallback: attempting Velona after provider=%s status=%s", provider, response.status_code)
             velona_response, velona_model = _request_velona_fallback(prompt, system, 8192)
