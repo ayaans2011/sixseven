@@ -8,7 +8,7 @@ from typing import Any
 import requests
 from fastapi import HTTPException
 
-from services.ai_agent import _request_sarvam_fallback, resolve_provider_model, sarvam_fallback_enabled
+from services.ai_agent import _request_velona_fallback, resolve_provider_model, velona_fallback_enabled
 
 MAX_PLAN_STEPS = 12
 
@@ -125,17 +125,17 @@ def create_agent_plan(prompt: str) -> dict[str, Any]:
             )
         else:
             raise HTTPException(status_code=500, detail="Unsupported AI_PROVIDER.")
-        # Sarvam is the sole secondary provider after the configured primary.
-        if response.status_code >= 400 and sarvam_fallback_enabled():
+        # Keep the configured provider primary and use Velona as the secondary fallback.
+        if (response.status_code in {402, 408, 429} or response.status_code >= 500) and velona_fallback_enabled():
             logger = logging.getLogger(__name__)
-            logger.warning("Planning fallback: attempting Sarvam after provider=%s status=%s", provider, response.status_code)
-            sarvam_response, sarvam_model = _request_sarvam_fallback(prompt, system, 8192)
-            if sarvam_response is not None and sarvam_response.status_code < 400:
-                response = sarvam_response
-                provider = "sarvam-fallback"
-                model = sarvam_model
+            logger.warning("Planning fallback: attempting Velona after provider=%s status=%s", provider, response.status_code)
+            velona_response, velona_model = _request_velona_fallback(prompt, system, 8192)
+            if velona_response is not None and velona_response.status_code < 400:
+                response = velona_response
+                provider = "velona-fallback"
+                model = velona_model
             else:
-                logger.error("Planning fallback failed: provider=Sarvam model=%s", sarvam_model)
+                logger.error("Planning fallback failed: provider=Velona model=%s", velona_model)
 
         if response.status_code >= 400:
             if provider == "aicredits" and response.status_code == 401:
@@ -160,22 +160,22 @@ def create_agent_plan(prompt: str) -> dict[str, Any]:
             return validate_agent_plan(raw)
         except HTTPException:
             # A successful HTTP response can still contain invalid JSON. Give
-            # Sarvam one bounded recovery attempt instead of returning malformed content.
-            if provider == "sarvam-fallback" or not sarvam_fallback_enabled():
+            # Velona one bounded recovery attempt instead of returning malformed content.
+            if provider == "velona-fallback" or not velona_fallback_enabled():
                 raise
             logger = logging.getLogger(__name__)
-            logger.warning("Primary provider returned an invalid plan; trying Sarvam recovery")
-            recovery_response, recovery_model = _request_sarvam_fallback(
+            logger.warning("Primary provider returned an invalid plan; trying Velona recovery")
+            recovery_response, recovery_model = _request_velona_fallback(
                 prompt,
                 system + " Return compact, complete JSON only. Use 3 concise steps if needed.",
                 8192,
             )
             if recovery_response is None or recovery_response.status_code >= 400:
-                raise HTTPException(status_code=502, detail="The primary provider returned an invalid plan and Sarvam could not recover it.")
+                raise HTTPException(status_code=502, detail="The primary provider returned an invalid plan and Velona could not recover it.")
             recovery_payload = recovery_response.json()
             recovery_raw = recovery_payload.get("choices", [{}])[0].get("message", {}).get("content", "")
             if not recovery_raw:
-                raise HTTPException(status_code=502, detail="Sarvam returned an empty project plan.")
+                raise HTTPException(status_code=502, detail="Velona returned an empty project plan.")
             return validate_agent_plan(recovery_raw)
     except HTTPException:
         raise

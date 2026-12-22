@@ -29,4 +29,3 @@ reportlab==4.2.2
 qrcode>=7.4.2
 render==1.5.0
 daytona>=2,<3
-sarvamai>=0.1.0
