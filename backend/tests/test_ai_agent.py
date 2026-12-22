@@ -662,7 +662,7 @@ def test_velona_fallback_uses_configured_model(monkeypatch):
     assert model == "deepseek/deepseek-v4-flash"
     assert captured["url"] == "https://velona.in/v1/chat/completions"
     assert captured["headers"]["Authorization"] == "Bearer velona-test-key"
-    assert captured["json"]["max_tokens"] == 6000
+    assert captured["json"]["max_completion_tokens"] == 6000
 
 
 def test_velona_fallback_requires_key_and_can_be_disabled(monkeypatch):
