@@ -1447,13 +1447,19 @@ async def run_agent_project_browser_test(project_id: str, user: dict = Depends(g
     if tests_today >= MAX_DAYTONA_BROWSER_TESTS_PER_DAY:
         raise HTTPException(status_code=429, detail="Daily browser-test limit reached. Try again tomorrow.")
 
+    operation_id = await _reserve_ai_credits(user, BROWSER_TEST_COST, "Browser smoke test")
     try:
         result = await asyncio.to_thread(run_daytona_browser_tests, sandbox_id)
     except DaytonaNotConfigured as exc:
+        await _refund_ai_credits(user, BROWSER_TEST_COST, operation_id, "Browser test is not configured")
         raise HTTPException(status_code=503, detail=str(exc))
     except DaytonaPreviewError as exc:
+        await _refund_ai_credits(user, BROWSER_TEST_COST, operation_id, "Browser test failed")
         logger.warning("Daytona browser test failed for project_id=%s: %s", project_id, str(exc)[:200])
         raise HTTPException(status_code=502, detail=str(exc))
+    except Exception:
+        await _refund_ai_credits(user, BROWSER_TEST_COST, operation_id, "Browser test failed unexpectedly")
+        raise
 
     created_at = datetime.now(timezone.utc).isoformat()
     await db.ai_daytona_browser_runs.insert_one({
