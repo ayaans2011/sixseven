@@ -385,28 +385,9 @@ def _request_project_json(prompt: str, max_output_tokens: int | None = None, ret
                      "total_tokens": int(usage_data.get("total_tokens", 0) or 0)}
         if not usage["total_tokens"]:
             usage["total_tokens"] = usage["input_tokens"] + usage["output_tokens"]
-        if finish_reason == "length" and provider != "velona-fallback" and velona_fallback_enabled():
-            logger.warning("Primary provider output was truncated; trying Velona model=%s", os.environ.get("VELONA_MODEL", "deepseek/deepseek-v4-flash"))
-            velona_response, velona_model = _request_velona_fallback(prompt, system_prompt, output_budget)
-            if velona_response is not None and velona_response.status_code < 400:
-                velona_payload = velona_response.json()
-                velona_choices = velona_payload.get("choices") or []
-                velona_choice = velona_choices[0] if velona_choices and isinstance(velona_choices[0], dict) else {}
-                velona_message = velona_choice.get("message") or {}
-                content = velona_message.get("content", "")
-                finish_reason = velona_choice.get("finish_reason")
-                velona_usage = velona_payload.get("usage") or {}
-                usage = {
-                    "input_tokens": int(velona_usage.get("prompt_tokens", 0) or 0),
-                    "output_tokens": int(velona_usage.get("completion_tokens", 0) or 0),
-                    "total_tokens": int(velona_usage.get("total_tokens", 0) or 0),
-                }
-                if not usage["total_tokens"]:
-                    usage["total_tokens"] = usage["input_tokens"] + usage["output_tokens"]
-                provider = "velona-fallback"
-                model = velona_model
-            else:
-                logger.error("Velona could not recover truncated output: model=%s", velona_model)
+        # A token-limit response is not a provider outage. Calling a second model
+        # with the same oversized file prompt usually hits the same ceiling and
+        # spends more provider balance. Let the caller make one compact retry.
         if finish_reason == "length":
             logger.warning("Agent provider output truncated: provider=%s model=%s finish_reason=%s output_tokens=%s output_budget=%s", provider, model, finish_reason, usage["output_tokens"], output_budget)
             raise HTTPException(status_code=502, detail="The AI response reached its output limit before the project was complete. The configured token ceiling was reached; use a smaller project request or a model with a larger output limit.")
@@ -672,16 +653,20 @@ def generate_project_files(prompt: str, max_output_tokens=None, return_usage: bo
         for attempt in range(2):
             file_provider, file_model = provider, model
             try:
-                # The manifest requests focused files of roughly 1,500 tokens.
-                # Start with a smaller budget and escalate only when needed.
-                file_budget = min(budget, 4096) if attempt == 0 else budget
+                # The provider's observed hard ceiling is 4,096 tokens. If a file
+                # reaches it, retry with a smaller budget and a shorter focused prompt;
+                # increasing the requested budget cannot raise a provider-side cap.
+                file_budget = min(budget, 4096) if attempt == 0 else min(budget, 2048)
+                retry_prompt = (
+                    "COMPACT RECOVERY: Return one compact, complete source file as JSON only. Keep the implementation "
+                    "within about 1,200 tokens. Move page sections and reusable UI into their own "
+                    "planned modules and import them; do not inline the whole application. "
+                    "Escape all JSON string characters correctly.\n"
+                    + "USER REQUIREMENTS (condensed):\n" + str(prompt)[:3000]
+                    + "\nFILE: " + path + "\nPURPOSE: " + purpose
+                )
                 raw, file_usage, file_provider, file_model = _request_project_json(
-                    file_prompt + ("" if attempt == 0 else (
-                        "\nREPAIR THE PREVIOUS RESPONSE: Return exactly one valid JSON object. "
-                        "Every file-content newline, tab, carriage return, quote, and backslash MUST be JSON-escaped. "
-                        "Never put literal line breaks inside a JSON string. Keep this file concise; "
-                        "include all required imports and complete behavior, and do not truncate it."
-                    )),
+                    file_prompt if attempt == 0 else retry_prompt,
                     file_budget, return_usage=True
                 )
                 for key in usage:

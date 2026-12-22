@@ -459,7 +459,7 @@ def test_generate_project_files_escalates_token_budget_after_truncated_file(monk
     )
 
     assert "Complete page" in files["index.html"]
-    assert budgets == [4096, 4096, 16000]
+    assert budgets == [4096, 4096, 2048]
     # Usage from the failed/truncated response is still counted.
     assert total_usage == {"input_tokens": 6, "output_tokens": 9, "total_tokens": 15}
     assert provider == "gemini"
@@ -484,7 +484,7 @@ def test_generate_project_files_never_exceeds_hard_output_budget(monkeypatch):
     monkeypatch.setattr(ai_agent, "_request_project_json", fake_request)
     result = ai_agent.generate_project_files("Create a website.", max_output_tokens=50000)
     assert "index.html" in result
-    assert budgets == [4096, 4096, 16000]
+    assert budgets == [4096, 4096, 2048]
 
 
 def test_generation_error_classifier_does_not_retry_output_limit():
