@@ -40,3 +40,16 @@ def test_existing_vite_entry_is_preserved():
     }
     files = validate_project_files(json.dumps({"files": source_files}))
     assert files["src/main.jsx"] == entry
+
+
+def test_static_project_redirects_missing_vite_entry_to_existing_app_js():
+    source_files = {
+        "index.html": '<html><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>',
+        "styles.css": "body { margin: 0; }",
+        "app.js": 'document.getElementById("root").textContent = "App loaded";',
+        "README.md": "Static website",
+    }
+    files = validate_project_files(json.dumps({"files": source_files}))
+
+    assert 'src="./app.js"' in files["index.html"]
+    assert files["app.js"] == source_files["app.js"]
