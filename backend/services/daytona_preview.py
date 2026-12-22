@@ -4,6 +4,7 @@ Only multi-file web projects are supported. Generated application code runs insi
 an isolated Daytona sandbox; it is never executed by the ZEROAXIS API process.
 """
 import json
+import logging
 import os
 import re
 import time
@@ -28,6 +29,7 @@ def _preview_lifetime_seconds() -> int:
 PREVIEW_LIFETIME_SECONDS = _preview_lifetime_seconds()
 MAX_PREVIEW_FILES = 51
 MAX_PREVIEW_BYTES = 2_000_000
+logger = logging.getLogger(__name__)
 
 API_PROXY_GATEWAY_SCRIPT = r'''from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.client import HTTPConnection
@@ -284,11 +286,20 @@ def create_daytona_preview(files: dict[str, str], project_id: str, previous_sand
             safe_project = re.sub(r"[^a-zA-Z0-9-]", "-", project_id)[:24] or "project"
             sandbox = daytona.v2.create(
                 name=f"zeroaxis-{safe_project}",
-                wait_seconds=60,
-                create_timeout_seconds=120,
+                wait_seconds=120,
+                create_timeout_seconds=180,
             )
-            if getattr(sandbox, "state", "started") not in {"started", "unknown"}:
-                raise DaytonaPreviewError("Daytona could not start the preview sandbox.")
+            sandbox_state = str(getattr(sandbox, "state", "unknown")).lower()
+            if sandbox_state not in {"started", "unknown"}:
+                logger.warning(
+                    "Daytona sandbox did not reach started state: project_id=%s state=%s",
+                    project_id,
+                    sandbox_state[:80],
+                )
+                raise DaytonaPreviewError(
+                    f"Daytona preview sandbox did not become ready (state: {sandbox_state[:80]}). "
+                    "No preview was published. Please retry later or contact support if this continues."
+                )
 
             sandbox.fs.mkdir(PREVIEW_ROOT)
             created_dirs = set()

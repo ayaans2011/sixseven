@@ -401,3 +401,13 @@ def test_frontend_server_command_rejects_project_without_start_script():
             4173,
             "passed",
         )
+
+
+def test_daytona_preview_reports_non_started_sandbox_state(monkeypatch):
+    monkeypatch.setenv("DAYTONA_API_KEY", "test-key")
+    sandbox = FakeSandbox()
+    sandbox.state = "starting"
+    install_fake_sdk(monkeypatch, sandbox)
+
+    with pytest.raises(daytona_preview.DaytonaPreviewError, match="state: starting"):
+        daytona_preview.create_daytona_preview({"index.html": "<h1>Hi</h1>"}, "project-starting")
