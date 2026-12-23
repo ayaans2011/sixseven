@@ -1455,7 +1455,7 @@ async def cancel_autonomous_repair_job(job_id: str, user: dict = Depends(get_cur
     raise HTTPException(status_code=409, detail="This job has already finished.")
 
 
-MAX_DAYTONA_BROWSER_TESTS_PER_DAY = 2
+MAX_DAYTONA_BROWSER_TESTS_PER_DAY = 5
 
 
 @router.post("/projects/{project_id}/browser-test")
