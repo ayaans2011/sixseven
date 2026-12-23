@@ -95,3 +95,19 @@ def test_browser_script_runs_visual_design_audit_and_gates_quality():
     assert "inconsistent_button_heights" in BROWSER_SCRIPT
     assert "undersized_fields" in BROWSER_SCRIPT
     assert 'visual_audit["score"] >= 70' in BROWSER_SCRIPT
+
+
+def test_browser_install_failure_includes_actionable_installer_output(monkeypatch):
+    monkeypatch.setenv("DAYTONA_API_KEY", "test-key")
+    sandbox = FakeSandbox()
+    original_run = sandbox.run
+
+    def fail_browser_install(command, **kwargs):
+        if "playwright install chromium" in command:
+            return SimpleNamespace(exit_code=1, stderr="Download failed: connection timed out", output="")
+        return original_run(command, **kwargs)
+
+    sandbox.process.run = fail_browser_install
+    install_sdk(monkeypatch, sandbox)
+    with pytest.raises(daytona_browser.DaytonaPreviewError, match="Download failed: connection timed out"):
+        daytona_browser.run_daytona_browser_tests("sandbox-1")

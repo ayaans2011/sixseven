@@ -193,7 +193,18 @@ def run_daytona_browser_tests(sandbox_id: str) -> dict[str, Any]:
                 cwd="/tmp", timeout=180, execution_timeout=180,
             )
             if getattr(browser_install, "exit_code", None) != 0:
-                raise DaytonaPreviewError("Chromium could not be prepared in the preview sandbox. No browser test was run.")
+                detail = (
+                    getattr(browser_install, "stderr", "")
+                    or getattr(browser_install, "output", "")
+                    or ""
+                )
+                # Preserve the actionable installer error while bounding log exposure.
+                detail = str(detail).strip()[-900:]
+                message = "Chromium could not be downloaded or prepared in the preview sandbox."
+                if detail:
+                    message += f" Installer output: {detail}"
+                message += " No browser test was run."
+                raise DaytonaPreviewError(message)
             sandbox.fs.write_text(BROWSER_SCRIPT_PATH, BROWSER_SCRIPT)
             result = sandbox.process.run(
                 "python3 /tmp/zeroaxis_playwright_smoke.py",
