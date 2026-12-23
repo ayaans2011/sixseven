@@ -189,7 +189,7 @@ def run_daytona_browser_tests(sandbox_id: str) -> dict[str, Any]:
             if getattr(install, "exit_code", None) != 0:
                 raise DaytonaPreviewError("Playwright could not be installed in the preview sandbox.")
             browser_install = sandbox.process.run(
-                "python3 -m playwright install chromium",
+                "python3 -m playwright install --with-deps chromium",
                 cwd="/tmp", timeout=180, execution_timeout=180,
             )
             if getattr(browser_install, "exit_code", None) != 0:
