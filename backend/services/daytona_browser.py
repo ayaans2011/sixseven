@@ -188,6 +188,23 @@ def run_daytona_browser_tests(sandbox_id: str) -> dict[str, Any]:
             )
             if getattr(install, "exit_code", None) != 0:
                 raise DaytonaPreviewError("Playwright could not be installed in the preview sandbox.")
+            # The Playwright Python module starts its bundled Node driver before
+            # --with-deps can run. Bootstrap libatomic first so that driver can start.
+            bootstrap = sandbox.process.run(
+                "sh -lc 'apt-get update -qq && apt-get install -y -qq libatomic1'",
+                cwd="/tmp", timeout=120, execution_timeout=120,
+            )
+            if getattr(bootstrap, "exit_code", None) != 0:
+                detail = (
+                    getattr(bootstrap, "stderr", "")
+                    or getattr(bootstrap, "output", "")
+                    or ""
+                )
+                raise DaytonaPreviewError(
+                    "The preview sandbox could not install libatomic1, which is required "
+                    "by Playwright. The Daytona sandbox image must include this Linux "
+                    f"library. {str(detail).strip()[-600:]}"
+                )
             browser_install = sandbox.process.run(
                 "python3 -m playwright install --with-deps chromium",
                 cwd="/tmp", timeout=180, execution_timeout=180,
