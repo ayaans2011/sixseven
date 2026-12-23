@@ -1455,7 +1455,7 @@ async def cancel_autonomous_repair_job(job_id: str, user: dict = Depends(get_cur
     raise HTTPException(status_code=409, detail="This job has already finished.")
 
 
-MAX_DAYTONA_BROWSER_TESTS_PER_DAY = 2
+MAX_DAYTONA_BROWSER_TESTS_PER_DAY = 5
 
 
 @router.post("/projects/{project_id}/browser-test")
@@ -1481,7 +1481,8 @@ async def run_agent_project_browser_test(
         raise HTTPException(status_code=409, detail="Start a live preview before running browser tests.")
 
     now = datetime.now(timezone.utc)
-    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+    day_start_at = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    day_start = day_start_at.isoformat()
     tests_today = await db.ai_daytona_browser_runs.count_documents({
         "user_id": user["id"], "created_at": {"$gte": day_start},
     })
@@ -1490,9 +1491,9 @@ async def run_agent_project_browser_test(
         "status": {"$in": ["queued", "running"]},
     })
     if tests_today >= MAX_DAYTONA_BROWSER_TESTS_PER_DAY:
-        reset_at = day_start + timedelta(days=1)
-        retry_after = max(1, int((datetime.fromisoformat(reset_at) - now).total_seconds()))
-        reset_label = datetime.fromisoformat(reset_at).strftime("%Y-%m-%d %H:%M UTC")
+        reset_at = day_start_at + timedelta(days=1)
+        retry_after = max(1, int((reset_at - now).total_seconds()))
+        reset_label = reset_at.strftime("%Y-%m-%d %H:%M UTC")
         raise HTTPException(
             status_code=429,
             detail=(
@@ -1500,7 +1501,7 @@ async def run_agent_project_browser_test(
                 f"No credits were charged for this blocked request. The limit resets at {reset_label}."
             ),
             headers={"Retry-After": str(retry_after), "X-RateLimit-Limit": str(MAX_DAYTONA_BROWSER_TESTS_PER_DAY),
-                     "X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(int(datetime.fromisoformat(reset_at).timestamp()))},
+                     "X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(int(reset_at.timestamp()))},
         )
 
     operation_id = await _reserve_ai_credits(user, BROWSER_TEST_COST, "Browser smoke test")
