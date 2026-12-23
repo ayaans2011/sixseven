@@ -50,7 +50,7 @@ def test_browser_test_runs_in_existing_sandbox(monkeypatch):
     assert result["status"] == "passed"
     assert result["browser"] == "Playwright Chromium"
     assert result["sandbox_isolated"] is True
-    assert any("playwright install chromium" in command for command in sandbox.commands)
+    assert any("playwright install --with-deps chromium" in command for command in sandbox.commands)
     assert any("python3 /tmp/zeroaxis_playwright_smoke.py" in command for command in sandbox.commands)
     assert sandbox.writes and "127.0.0.1:4173" in sandbox.writes[0][1]
 
