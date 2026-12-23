@@ -1459,7 +1459,10 @@ MAX_DAYTONA_BROWSER_TESTS_PER_DAY = 2
 
 
 @router.post("/projects/{project_id}/browser-test")
-async def run_agent_project_browser_test(project_id: str, user: dict = Depends(get_current_user)):
+async def run_agent_project_browser_test(
+    project_id: str,
+    user: dict = Depends(get_current_user),
+):
     """Run a bounded Playwright smoke test inside the user's existing preview sandbox."""
     try:
         oid = ObjectId(project_id)
@@ -1482,6 +1485,10 @@ async def run_agent_project_browser_test(project_id: str, user: dict = Depends(g
     tests_today = await db.ai_daytona_browser_runs.count_documents({
         "user_id": user["id"], "created_at": {"$gte": day_start},
     })
+    tests_today += await db.ai_daytona_browser_jobs.count_documents({
+        "user_id": user["id"], "created_at": {"$gte": day_start},
+        "status": {"$in": ["queued", "running"]},
+    })
     if tests_today >= MAX_DAYTONA_BROWSER_TESTS_PER_DAY:
         reset_at = day_start + timedelta(days=1)
         retry_after = max(1, int((datetime.fromisoformat(reset_at) - now).total_seconds()))
@@ -1497,23 +1504,45 @@ async def run_agent_project_browser_test(project_id: str, user: dict = Depends(g
         )
 
     operation_id = await _reserve_ai_credits(user, BROWSER_TEST_COST, "Browser smoke test")
+    job_id = ObjectId()
+    created_at = datetime.now(timezone.utc).isoformat()
     try:
-        result = await asyncio.to_thread(run_daytona_browser_tests, sandbox_id)
-    except DaytonaNotConfigured as exc:
-        await _refund_ai_credits(user, BROWSER_TEST_COST, operation_id, "Browser test is not configured")
-        raise HTTPException(status_code=503, detail=str(exc))
-    except DaytonaPreviewError as exc:
-        await _refund_ai_credits(user, BROWSER_TEST_COST, operation_id, "Browser test failed")
-        logger.warning("Daytona browser test failed for project_id=%s: %s", project_id, str(exc)[:200])
-        raise HTTPException(status_code=502, detail=str(exc))
+        await db.ai_daytona_browser_jobs.insert_one({
+            "_id": job_id,
+            "user_id": user["id"],
+            "project_id": str(oid),
+            "title": project.get("title", "Untitled project"),
+            "status": "queued",
+            "created_at": created_at,
+            "updated_at": created_at,
+            "credit_operation_id": operation_id,
+            "credit_cost_milli": 0 if _is_admin_user(user) else BROWSER_TEST_COST,
+            "sandbox_id": sandbox_id,
+            "user_email": user.get("email"),
+        })
     except Exception:
-        await _refund_ai_credits(user, BROWSER_TEST_COST, operation_id, "Browser test failed unexpectedly")
+        await _refund_ai_credits(user, BROWSER_TEST_COST, operation_id, "Browser test could not be queued")
         raise
 
-    created_at = datetime.now(timezone.utc).isoformat()
-    await db.ai_daytona_browser_runs.insert_one({
-        "user_id": user["id"], "project_id": str(oid), "created_at": created_at,
-        "status": result.get("status"), "page_error_count": len(result.get("page_errors", [])),
+    return {"job_id": str(job_id), "project_id": str(oid), "status": "queued"}
+
+
+@router.get("/projects/{project_id}/browser-test/{job_id}")
+async def get_agent_project_browser_test(project_id: str, job_id: str, user: dict = Depends(get_current_user)):
+    try:
+        project_oid = ObjectId(project_id)
+        job_oid = ObjectId(job_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail="Browser test not found")
+
+    job = await get_db().ai_daytona_browser_jobs.find_one({
+        "_id": job_oid, "project_id": str(project_oid), "user_id": user["id"],
     })
-    await audit_log("ai_agent_browser_test", user["id"], user.get("email"), "ai_project", str(oid))
-    return {"project_id": project_id, "title": project.get("title", "Untitled project"), **result}
+    if not job:
+        raise HTTPException(status_code=404, detail="Browser test not found")
+    response = {"job_id": str(job_oid), "project_id": str(project_oid), "status": job.get("status")}
+    if job.get("status") == "completed":
+        response["report"] = job.get("report")
+    elif job.get("status") == "failed":
+        response["failure_reason"] = job.get("failure_reason")
+    return response
