@@ -1,4 +1,4 @@
-import { analyzeProjectFiles, getStaticPreviewBlocker, makeStaticPreview } from "./AIWorkspace";
+import { analyzeProjectFiles, getStaticPreviewBlocker, LIVE_PREVIEW_IFRAME_SANDBOX, makeStaticPreview } from "./AIWorkspace";
 jest.mock("react-router-dom", () => ({ Link: "a" }));
 
 describe("makeStaticPreview", () => {
@@ -85,5 +85,12 @@ describe("getStaticPreviewBlocker", () => {
     });
 
     expect(message).toContain("Select Run live preview");
+  });
+});
+
+
+describe("live preview iframe security", () => {
+  test("allows scripts and same-origin module assets inside the isolated Daytona origin", () => {
+    expect(LIVE_PREVIEW_IFRAME_SANDBOX).toBe("allow-scripts allow-forms allow-same-origin");
   });
 });
