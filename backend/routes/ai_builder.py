@@ -1483,7 +1483,18 @@ async def run_agent_project_browser_test(project_id: str, user: dict = Depends(g
         "user_id": user["id"], "created_at": {"$gte": day_start},
     })
     if tests_today >= MAX_DAYTONA_BROWSER_TESTS_PER_DAY:
-        raise HTTPException(status_code=429, detail="Daily browser-test limit reached. Try again tomorrow.")
+        reset_at = day_start + timedelta(days=1)
+        retry_after = max(1, int((datetime.fromisoformat(reset_at) - now).total_seconds()))
+        reset_label = datetime.fromisoformat(reset_at).strftime("%Y-%m-%d %H:%M UTC")
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                f"Daily browser-test limit reached ({MAX_DAYTONA_BROWSER_TESTS_PER_DAY} tests per account). "
+                f"No credits were charged for this blocked request. The limit resets at {reset_label}."
+            ),
+            headers={"Retry-After": str(retry_after), "X-RateLimit-Limit": str(MAX_DAYTONA_BROWSER_TESTS_PER_DAY),
+                     "X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(int(datetime.fromisoformat(reset_at).timestamp()))},
+        )
 
     operation_id = await _reserve_ai_credits(user, BROWSER_TEST_COST, "Browser smoke test")
     try:
