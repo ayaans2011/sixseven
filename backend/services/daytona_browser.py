@@ -65,7 +65,7 @@ async def main():
         if "fatal_error" not in report:
             report["title"] = (await page.title())[:200]
             report["body_text_length"] = len((await page.locator("body").inner_text())[:10000])
-            report["visible_content_count"] = await page.evaluate("""() => {
+            report["visible_content_count"] = await page.evaluate(r'''() => {
                 const media = new Set(["IMG", "CANVAS", "SVG", "VIDEO", "IFRAME"]);
                 return [...document.body.querySelectorAll("*")].filter(el => {
                     const rect = el.getBoundingClientRect();
@@ -73,7 +73,7 @@ async def main():
                     if (rect.width < 2 || rect.height < 2 || style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) return false;
                     return (el.children.length === 0 && (el.innerText || el.textContent || "").trim().length > 0) || media.has(el.tagName);
                 }).length;
-            }""")
+            }''')
             report["links_checked"] = await page.locator("a[href]").count()
             report["buttons_found"] = await page.locator("button, [role=button]").count()
             report["forms_found"] = await page.locator("form").count()
