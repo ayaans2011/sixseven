@@ -10,7 +10,15 @@ from services import daytona_browser
 class FakeSandbox:
     state = "started"
     def __init__(self, report=None):
-        self.report = report or {"status": "passed", "page_errors": [], "screenshot_base64": "aGVsbG8="}
+        self.report = report or {
+            "status": "passed",
+            "http_status": 200,
+            "visible_content_count": 1,
+            "page_errors": [],
+            "viewport_results": [{"horizontal_overflow": False}],
+            "visual_audit": {"score": 90},
+            "screenshot_base64": "aGVsbG8=",
+        }
         self.writes = []
         self.commands = []
         self.fs = SimpleNamespace(write_text=self.write, read_text=lambda path: json.dumps(self.report))
@@ -116,6 +124,81 @@ def test_browser_install_failure_includes_actionable_installer_output(monkeypatc
 def test_browser_script_detects_blank_white_preview():
     script = daytona_browser.BROWSER_SCRIPT
     assert '"visible_content_count"' in script
-    assert 'blank_page = report["body_text_length"] < 5 and report["visible_content_count"] == 0' in script
+    assert 'blank_page = report["visible_content_count"] == 0' in script
     assert '"failure_reason"' in script
     assert 'not blank_page' in script
+    assert "ancestor.parentElement" in script
+
+
+def test_browser_report_rejects_http_200_without_visible_content(monkeypatch):
+    monkeypatch.setenv("DAYTONA_API_KEY", "test-key")
+    sandbox = FakeSandbox({
+        "status": "passed",
+        "http_status": 200,
+        "body_text_length": 25,
+        "visible_content_count": 0,
+        "page_errors": [],
+        "viewport_results": [{"horizontal_overflow": False}],
+        "visual_audit": {"score": 95},
+    })
+    install_sdk(monkeypatch, sandbox)
+
+    result = daytona_browser.run_daytona_browser_tests("sandbox-1")
+
+    assert result["status"] == "failed"
+    assert "no visible" in result["failure_reason"]
+
+
+def test_browser_report_rejects_non_success_http_status_even_with_content():
+    report = {
+        "status": "passed",
+        "http_status": 302,
+        "visible_content_count": 1,
+        "page_errors": [],
+        "viewport_results": [{"horizontal_overflow": False}],
+        "visual_audit": {"score": 90},
+    }
+
+    assert daytona_browser._browser_report_failure_reason(report) == (
+        "The preview did not return a successful HTTP response."
+    )
+
+
+def test_browser_report_accepts_a_rendered_responsive_page():
+    report = {
+        "status": "passed",
+        "http_status": 200,
+        "visible_content_count": 2,
+        "page_errors": [],
+        "viewport_results": [
+            {"horizontal_overflow": False},
+            {"horizontal_overflow": False},
+        ],
+        "visual_audit": {"score": 90},
+    }
+
+    assert daytona_browser._browser_report_failure_reason(report) is None
+
+
+def test_browser_dependency_install_failure_includes_actionable_output(monkeypatch):
+    monkeypatch.setenv("DAYTONA_API_KEY", "test-key")
+    sandbox = FakeSandbox()
+    original_run = sandbox.run
+
+    def fail_playwright_install(command, **kwargs):
+        if "pip install" in command:
+            return SimpleNamespace(exit_code=1, stderr="No matching distribution found", output="")
+        return original_run(command, **kwargs)
+
+    sandbox.process.run = fail_playwright_install
+    install_sdk(monkeypatch, sandbox)
+
+    with pytest.raises(daytona_browser.DaytonaPreviewError, match="No matching distribution found"):
+        daytona_browser.run_daytona_browser_tests("sandbox-1")
+
+
+def test_browser_script_treats_network_idle_timeout_as_non_fatal():
+    script = daytona_browser.BROWSER_SCRIPT
+
+    assert "except PlaywrightTimeoutError:" in script
+    assert 'report["network_idle_timeout"] = True' in script

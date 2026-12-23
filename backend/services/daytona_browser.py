@@ -5,7 +5,6 @@ visited, no form submissions are made, and screenshots/log output are bounded.
 """
 import json
 import os
-import textwrap
 from typing import Any
 
 from services.daytona_preview import DaytonaNotConfigured, DaytonaPreviewError
@@ -15,7 +14,7 @@ BROWSER_REPORT_PATH = "/tmp/zeroaxis_playwright_report.json"
 BROWSER_SCRIPT = r"""
 import asyncio, base64, json
 from urllib.parse import urlsplit
-from playwright.async_api import async_playwright
+from playwright.async_api import async_playwright, TimeoutError as PlaywrightTimeoutError
 
 async def main():
     report = {
@@ -59,7 +58,10 @@ async def main():
         try:
             response = await page.goto(report["url"], wait_until="domcontentloaded", timeout=25000)
             report["http_status"] = response.status if response else None
-            await page.wait_for_load_state("networkidle", timeout=5000)
+            try:
+                await page.wait_for_load_state("networkidle", timeout=5000)
+            except PlaywrightTimeoutError:
+                report["network_idle_timeout"] = True
         except Exception as exc:
             report["fatal_error"] = str(exc)[:700]
         if "fatal_error" not in report:
@@ -69,8 +71,13 @@ async def main():
                 const media = new Set(["IMG", "CANVAS", "SVG", "VIDEO", "IFRAME"]);
                 return [...document.body.querySelectorAll("*")].filter(el => {
                     const rect = el.getBoundingClientRect();
-                    const style = getComputedStyle(el);
-                    if (rect.width < 2 || rect.height < 2 || style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) return false;
+                    let opacity = 1;
+                    for (let ancestor = el; ancestor; ancestor = ancestor.parentElement) {
+                        const style = getComputedStyle(ancestor);
+                        if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse" || style.contentVisibility === "hidden") return false;
+                        opacity *= Number.parseFloat(style.opacity || "1");
+                    }
+                    if (rect.width < 2 || rect.height < 2 || opacity <= 0.01) return false;
                     return (el.children.length === 0 && (el.innerText || el.textContent || "").trim().length > 0) || media.has(el.tagName);
                 }).length;
             }''')
@@ -165,18 +172,51 @@ async def main():
                 return {score: Math.max(0, score), controls_checked: controls.length, buttons_checked: buttons.length, fields_checked: fields.length, findings};
             }''')
             report["visual_audit"] = visual_audit
-            blank_page = report["body_text_length"] < 5 and report["visible_content_count"] == 0
+            blank_page = report["visible_content_count"] == 0
             if blank_page:
                 report["failure_reason"] = "The preview returned a page, but no visible text, images, canvas, or other page content was rendered."
             elif report["page_errors"]:
                 report["failure_reason"] = "The page raised JavaScript runtime errors."
-            report["status"] = "passed" if response and response.status < 400 and not blank_page and not report["page_errors"] and not any(item.get("horizontal_overflow") for item in report["viewport_results"]) and visual_audit["score"] >= 70 else "failed"
+            elif not response or not 200 <= response.status < 300:
+                report["failure_reason"] = "The preview did not return a successful HTTP response."
+            elif any(item.get("horizontal_overflow") for item in report["viewport_results"]):
+                report["failure_reason"] = "The preview has horizontal overflow at a tested viewport."
+            elif visual_audit["score"] < 70:
+                report["failure_reason"] = "The preview did not meet the minimum visual quality score."
+            report["status"] = "passed" if response and 200 <= response.status < 300 and not blank_page and not report["page_errors"] and not any(item.get("horizontal_overflow") for item in report["viewport_results"]) and visual_audit["score"] >= 70 else "failed"
         await context.close()
         await browser.close()
     with open("/tmp/zeroaxis_playwright_report.json", "w", encoding="utf-8") as handle:
         json.dump(report, handle)
 asyncio.run(main())
 """
+
+
+def _browser_report_failure_reason(report: dict[str, Any]) -> str | None:
+    """Enforce render-success criteria on the backend, not only in the browser script."""
+    status = report.get("http_status")
+    if type(status) is not int or not 200 <= status < 300:
+        return "The preview did not return a successful HTTP response."
+    if report.get("fatal_error"):
+        return "The browser could not load the preview."
+    if type(report.get("visible_content_count")) is not int or report["visible_content_count"] < 1:
+        return "The preview returned a page, but no visible text, images, canvas, or other page content was rendered."
+    if report.get("page_errors"):
+        return "The page raised JavaScript runtime errors."
+
+    viewports = report.get("viewport_results")
+    if not isinstance(viewports, list) or not viewports:
+        return "The browser did not complete responsive viewport checks."
+    if any(not isinstance(item, dict) or item.get("horizontal_overflow") is not False for item in viewports):
+        return "The preview has horizontal overflow or incomplete viewport results."
+
+    visual_audit = report.get("visual_audit")
+    score = visual_audit.get("score") if isinstance(visual_audit, dict) else None
+    if type(score) not in (int, float) or score < 70:
+        return "The preview did not meet the minimum visual quality score."
+    if report.get("status") != "passed":
+        return report.get("failure_reason") or "The browser checks did not pass."
+    return None
 
 
 def run_daytona_browser_tests(sandbox_id: str) -> dict[str, Any]:
@@ -201,7 +241,15 @@ def run_daytona_browser_tests(sandbox_id: str) -> dict[str, Any]:
                 cwd="/tmp", timeout=120, execution_timeout=120,
             )
             if getattr(install, "exit_code", None) != 0:
-                raise DaytonaPreviewError("Playwright could not be installed in the preview sandbox.")
+                detail = (
+                    getattr(install, "stderr", "")
+                    or getattr(install, "output", "")
+                    or ""
+                )
+                message = "Playwright could not be installed in the preview sandbox."
+                if detail:
+                    message += f" Installer output: {str(detail).strip()[-900:]}"
+                raise DaytonaPreviewError(message)
             # The Playwright Python module starts its bundled Node driver before
             # --with-deps can run. Bootstrap libatomic first so that driver can start.
             bootstrap = sandbox.process.run(
@@ -245,6 +293,10 @@ def run_daytona_browser_tests(sandbox_id: str) -> dict[str, Any]:
                 raise DaytonaPreviewError("The isolated browser test could not finish.")
             raw = sandbox.fs.read_text(BROWSER_REPORT_PATH)
             report = json.loads(raw)
+            failure_reason = _browser_report_failure_reason(report)
+            if failure_reason:
+                report["status"] = "failed"
+                report.setdefault("failure_reason", failure_reason)
             screenshot = report.pop("screenshot_base64", None)
             if isinstance(screenshot, str) and len(screenshot) > 1_500_000:
                 screenshot = None

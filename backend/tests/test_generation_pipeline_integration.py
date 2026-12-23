@@ -18,6 +18,8 @@ class PipelineSandbox:
         self.report = {
             "status": "passed",
             "http_status": 200,
+            "body_text_length": 14,
+            "visible_content_count": 2,
             "page_errors": [],
             "console_errors": [],
             "viewport_results": [
