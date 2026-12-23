@@ -111,3 +111,11 @@ def test_browser_install_failure_includes_actionable_installer_output(monkeypatc
     install_sdk(monkeypatch, sandbox)
     with pytest.raises(daytona_browser.DaytonaPreviewError, match="Download failed: connection timed out"):
         daytona_browser.run_daytona_browser_tests("sandbox-1")
+
+
+def test_browser_script_detects_blank_white_preview():
+    script = daytona_browser.BROWSER_SCRIPT
+    assert '"visible_content_count"' in script
+    assert 'blank_page = report["body_text_length"] < 5 and report["visible_content_count"] == 0' in script
+    assert '"failure_reason"' in script
+    assert 'not blank_page' in script
