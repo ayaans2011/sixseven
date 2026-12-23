@@ -1018,7 +1018,19 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
       );
       return data;
     } catch (error) {
-      toast.error(formatApiErrorDetail(error.response?.data?.detail) || "Playwright browser test could not run.");
+      const detail = error.response?.data?.detail;
+      let message;
+      if (detail) {
+        message = formatApiErrorDetail(detail);
+      } else if (error.response) {
+        message = `Browser test request failed (HTTP ${error.response.status}).`;
+      } else if (error.request) {
+        message = "Browser test could not reach the API. Check the connection and retry.";
+      } else {
+        message = "Browser test could not start. Please try again.";
+      }
+      setBrowserTestReport({ status: "failed", failure_reason: message });
+      toast.error(message);
       return null;
     } finally { setBrowserTestRunning(false); }
   };

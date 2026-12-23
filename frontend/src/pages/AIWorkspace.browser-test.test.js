@@ -2,6 +2,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import AIWorkspace from "./AIWorkspace";
 import api from "@/lib/api";
+import { toast } from "sonner";
 
 jest.mock("react-router-dom", () => ({ Link: "a" }));
 jest.mock("@/lib/api", () => ({
@@ -16,9 +17,11 @@ jest.mock("sonner", () => ({
 describe("AIWorkspace browser-test button", () => {
   let container;
   let root;
+  let browserTestError;
 
   beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    browserTestError = null;
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -38,6 +41,7 @@ describe("AIWorkspace browser-test button", () => {
         return Promise.resolve({ data: { preview_url: "https://preview.example.test/", build_status: "not_applicable" } });
       }
       if (path.endsWith("/browser-test")) {
+        if (browserTestError) return Promise.reject(browserTestError);
         return Promise.resolve({ data: { status: "passed", http_status: 200, visible_content_count: 1 } });
       }
       return Promise.reject(new Error(`Unexpected POST ${path}`));
@@ -69,5 +73,33 @@ describe("AIWorkspace browser-test button", () => {
     await click("ai-playwright-browser-test");
 
     expect(api.post.mock.calls.filter(([path]) => path.endsWith("/browser-test"))).toHaveLength(2);
+  });
+
+  test("shows actionable feedback when the API cannot be reached", async () => {
+    await act(async () => root.render(<AIWorkspace />));
+    await click("ai-project-project-1");
+    await click("ai-live-preview-button");
+    browserTestError = Object.assign(new Error("Network Error"), { request: {} });
+
+    await click("ai-playwright-browser-test");
+
+    expect(toast.error).toHaveBeenCalledWith(
+      "Browser test could not reach the API. Check the connection and retry."
+    );
+    expect(container.textContent).toContain("Browser test could not reach the API.");
+  });
+
+  test("shows the HTTP status when the server returns no error detail", async () => {
+    await act(async () => root.render(<AIWorkspace />));
+    await click("ai-project-project-1");
+    await click("ai-live-preview-button");
+    browserTestError = Object.assign(new Error("Request failed"), {
+      response: { status: 502, data: {} },
+    });
+
+    await click("ai-playwright-browser-test");
+
+    expect(toast.error).toHaveBeenCalledWith("Browser test request failed (HTTP 502).");
+    expect(container.textContent).toContain("Browser test request failed (HTTP 502).");
   });
 });
