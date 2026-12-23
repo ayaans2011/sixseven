@@ -103,7 +103,7 @@ def test_browser_install_failure_includes_actionable_installer_output(monkeypatc
     original_run = sandbox.run
 
     def fail_browser_install(command, **kwargs):
-        if "playwright install chromium" in command:
+        if "playwright install --with-deps chromium" in command:
             return SimpleNamespace(exit_code=1, stderr="Download failed: connection timed out", output="")
         return original_run(command, **kwargs)
 
