@@ -10,8 +10,9 @@ from services import daytona_browser_worker
 
 
 class FakeCollection:
-    def __init__(self, document=None):
+    def __init__(self, document=None, count=0):
         self.document = document
+        self.count = count
         self.inserted = []
 
     async def find_one(self, query=None, *_args, **_kwargs):
@@ -22,7 +23,7 @@ class FakeCollection:
         return self.document
 
     async def count_documents(self, _query):
-        return 0
+        return self.count
 
     async def insert_one(self, document):
         self.inserted.append(document)
@@ -37,10 +38,10 @@ class FakeCollection:
 
 
 class FakeDatabase:
-    def __init__(self, project=None, job=None):
+    def __init__(self, project=None, job=None, run_count=0, job_count=0):
         self.ai_projects = FakeCollection(project)
-        self.ai_daytona_browser_jobs = FakeCollection(job)
-        self.ai_daytona_browser_runs = FakeCollection()
+        self.ai_daytona_browser_jobs = FakeCollection(job, job_count)
+        self.ai_daytona_browser_runs = FakeCollection(count=run_count)
 
 
 def test_browser_test_route_queues_job_without_running_daytona(monkeypatch):
@@ -64,6 +65,30 @@ def test_browser_test_route_queues_job_without_running_daytona(monkeypatch):
     assert result["job_id"] == str(db.ai_daytona_browser_jobs.inserted[0]["_id"])
     assert db.ai_daytona_browser_jobs.inserted[0]["credit_operation_id"] == "browser-operation"
     assert db.ai_daytona_browser_jobs.inserted[0]["credit_cost_milli"] == ai_builder.BROWSER_TEST_COST
+
+
+def test_browser_test_daily_limit_returns_429_with_reset_headers(monkeypatch):
+    project_id = ObjectId()
+    db = FakeDatabase({
+        "_id": project_id, "user_id": "user-1", "project_type": "multi_file",
+        "preview_sandbox_id": "sandbox-1", "title": "Sample",
+    }, run_count=ai_builder.MAX_DAYTONA_BROWSER_TESTS_PER_DAY)
+    monkeypatch.setattr(ai_builder, "get_db", lambda: db)
+
+    async def unexpected_reserve(*_args, **_kwargs):
+        raise AssertionError("Blocked tests must not reserve credits")
+
+    monkeypatch.setattr(ai_builder, "_reserve_ai_credits", unexpected_reserve)
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(ai_builder.run_agent_project_browser_test(
+            str(project_id), {"id": "user-1"},
+        ))
+
+    assert exc.value.status_code == 429
+    assert exc.value.headers["Retry-After"].isdigit()
+    assert exc.value.headers["X-RateLimit-Reset"].isdigit()
+    assert "Daily browser-test limit reached" in exc.value.detail
 
 
 def test_browser_test_job_status_is_scoped_to_project_owner(monkeypatch):
