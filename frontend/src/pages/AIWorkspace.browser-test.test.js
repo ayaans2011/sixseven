@@ -18,10 +18,12 @@ describe("AIWorkspace browser-test button", () => {
   let container;
   let root;
   let browserTestError;
+  let browserTestQueued;
 
   beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     browserTestError = null;
+    browserTestQueued = false;
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -31,6 +33,12 @@ describe("AIWorkspace browser-test button", () => {
       if (path === "/ai/credits/wallet") return Promise.resolve({ data: { balance: 0 } });
       if (path === "/ai/projects/project-1/files") {
         return Promise.resolve({ data: { id: "project-1", title: "Test", files: { "index.html": "<h1>Preview</h1>" } } });
+      }
+      if (path === "/ai/projects/project-1/browser-test/job-1") {
+        return Promise.resolve({ data: {
+          job_id: "job-1", status: "completed",
+          report: { status: "passed", http_status: 200, visible_content_count: 1 },
+        } });
       }
       if (path.endsWith("/autonomous-repair-jobs/latest")) return Promise.resolve({ data: { job: null } });
       return Promise.reject(new Error(`Unexpected GET ${path}`));
@@ -42,6 +50,7 @@ describe("AIWorkspace browser-test button", () => {
       }
       if (path.endsWith("/browser-test")) {
         if (browserTestError) return Promise.reject(browserTestError);
+        if (browserTestQueued) return Promise.resolve({ data: { job_id: "job-1", status: "queued" } });
         return Promise.resolve({ data: { status: "passed", http_status: 200, visible_content_count: 1 } });
       }
       return Promise.reject(new Error(`Unexpected POST ${path}`));
@@ -101,5 +110,17 @@ describe("AIWorkspace browser-test button", () => {
 
     expect(toast.error).toHaveBeenCalledWith("Browser test request failed (HTTP 502).");
     expect(container.textContent).toContain("Browser test request failed (HTTP 502).");
+  });
+
+  test("polls a queued browser test and displays its completed report", async () => {
+    await act(async () => root.render(<AIWorkspace />));
+    await click("ai-project-project-1");
+    await click("ai-live-preview-button");
+    browserTestQueued = true;
+
+    await click("ai-playwright-browser-test");
+
+    expect(api.get).toHaveBeenCalledWith("/ai/projects/project-1/browser-test/job-1");
+    expect(container.textContent).toContain("Smoke test passed");
   });
 });

@@ -10,6 +10,7 @@ from database import close_db, ensure_indexes
 from services.agent_generation_worker import run_agent_generation_worker
 from services.agent_plan_worker import run_agent_plan_worker
 from services.autonomous_repair_worker import run_autonomous_repair_worker
+from services.daytona_browser_worker import run_daytona_browser_test_worker
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("zeroaxis.worker")
@@ -30,8 +31,9 @@ async def main():
         asyncio.create_task(run_agent_generation_worker(stop_event), name="agent-generation-worker"),
         asyncio.create_task(run_agent_plan_worker(stop_event), name="agent-plan-worker"),
         asyncio.create_task(run_autonomous_repair_worker(stop_event), name="autonomous-repair-worker"),
+        asyncio.create_task(run_daytona_browser_test_worker(stop_event), name="daytona-browser-test-worker"),
     ]
-    logger.info("Dedicated MongoDB worker started; generation, planning and autonomous repair queues are active")
+    logger.info("Dedicated MongoDB worker started; generation, planning, repair and browser-test queues are active")
     try:
         await stop_event.wait()
         logger.info("Shutdown requested; stopping new claims and draining active jobs")

@@ -349,6 +349,7 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
   const [diagnosticsRepairing, setDiagnosticsRepairing] = useState(false);
   const [browserTestRunning, setBrowserTestRunning] = useState(false);
   const [browserTestReport, setBrowserTestReport] = useState(null);
+  const [browserTestJob, setBrowserTestJob] = useState(null);
   const [autonomousJob, setAutonomousJob] = useState(null);
   const [autonomousJobBusy, setAutonomousJobBusy] = useState(false);
   const [autonomousAppliedJobId, setAutonomousAppliedJobId] = useState("");
@@ -929,6 +930,8 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
       }
       setBackendPreviewStatus(data.backend_status || "not_detected");
       setApiProxyStatus(data.api_proxy_status || "not_needed");
+      setLivePreviewUrl(data.preview_url || "");
+      await loadProjects();
       let browserResult = null;
       if (data.preview_url) {
         updateAgentStep("Running browser checks", "running", "Running Playwright Chromium checks against the isolated preview.");
@@ -945,13 +948,12 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
       } else {
         updateAgentStep("Running browser checks", "skipped", "No preview URL was returned.");
       }
-      // Do not expose the iframe until the automatic browser check has completed.
-      setLivePreviewUrl(data.preview_url || "");
-      await loadProjects();
       if (browserResult?.status === "failed") {
         toast.error(browserResult.failure_reason || "The preview started, but browser checks found issues. Review the browser report.");
       } else if (!browserResult) {
         toast.info("The preview started, but automatic browser checks could not complete. Review the preview and retry the test.");
+      } else if (browserResult.status === "running" || browserResult.status === "queued") {
+        toast.info("The preview is ready; Chromium is still checking it in the background.");
       } else {
         toast.success(data.api_proxy_status === "enabled" ? "Preview is ready; frontend and backend are connected through /api." : "Live preview and browser checks are ready.");
       }
@@ -1011,13 +1013,66 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
     setBrowserTestRunning(true);
     setBrowserTestReport(null);
     try {
-      const { data } = await api.post(`/ai/projects/${projectOverride.id}/browser-test`);
+      let data;
+      let job = browserTestJob?.projectId === projectOverride.id ? browserTestJob : null;
+      if (job) {
+        data = { job_id: job.jobId, status: "running" };
+      } else {
+        const queued = await api.post(`/ai/projects/${projectOverride.id}/browser-test`);
+        data = queued.data;
+        if (data.job_id && ["queued", "running"].includes(data.status)) {
+          job = { projectId: projectOverride.id, jobId: data.job_id };
+          setBrowserTestJob(job);
+        }
+      }
+
+      if (job) {
+        const deadline = Date.now() + 8 * 60 * 1000;
+        let firstPoll = true;
+        while (Date.now() < deadline) {
+          if (!firstPoll) await new Promise((resolve) => setTimeout(resolve, 2000));
+          firstPoll = false;
+          const status = await api.get(
+            `/ai/projects/${projectOverride.id}/browser-test/${job.jobId}`
+          );
+          if (status.data.status === "completed" && status.data.report) {
+            data = status.data.report;
+            setBrowserTestJob(null);
+            break;
+          }
+          if (status.data.status === "failed") {
+            setBrowserTestJob(null);
+            data = {
+              status: "failed",
+              failure_reason: status.data.failure_reason || "The browser test failed. Please retry.",
+            };
+            break;
+          }
+          setBrowserTestReport({
+            status: status.data.status === "queued" ? "queued" : "running",
+            failure_reason: "Chromium is starting in the preview sandbox. This can take a few minutes.",
+          });
+        }
+        if (["queued", "running"].includes(data.status)) {
+          const stillRunning = {
+            status: data.status,
+            failure_reason: "The test is still running. Click Run browser test again to retrieve the same result.",
+          };
+          setBrowserTestReport(stillRunning);
+          toast.info(stillRunning.failure_reason);
+          return stillRunning;
+        }
+      }
+
       setBrowserTestReport(data);
-      toast[data.status === "passed" ? "success" : "error"](
-        data.status === "passed" ? "Playwright browser smoke test passed." : "Browser test found issues. Review the report."
-      );
+      if (data.status === "passed") {
+        toast.success("Playwright browser smoke test passed.");
+      } else {
+        toast.error(data.failure_reason || "Browser test found issues. Review the report.");
+      }
       return data;
     } catch (error) {
+      if (error.response?.status === 404) setBrowserTestJob(null);
       const detail = error.response?.data?.detail;
       let message;
       if (detail) {
@@ -1422,7 +1477,7 @@ export default function AIWorkspace({ adminTesting = false } = {}) {
                         <textarea aria-label="Edit project file" spellCheck={false} value={files[activeFile] || ""} onChange={(event) => updateActiveFile(event.target.value)} disabled={!activeFile} className="w-full min-h-[610px] p-4 text-xs leading-relaxed bg-[#0A1128] text-gray-100 font-mono resize-y border-0 focus:outline-none" />
                       </div>
                     </div>
-                  ) : livePreviewUrl ? <div className="w-full space-y-2 p-2 md:p-4"><div className="flex flex-wrap items-center gap-2"><button type="button" onClick={checkRuntimeDiagnostics} disabled={diagnosticsLoading} className="zx-btn-secondary text-xs" data-testid="ai-runtime-diagnostics-button">{diagnosticsLoading ? "Checking runtime…" : "Check runtime & logs"}</button><button type="button" onClick={runAutonomousRepair} disabled={autonomousJobBusy || !project?.id} className="zx-btn-primary text-xs" data-testid="ai-autonomous-repair">{autonomousJobBusy ? "Repair running…" : "Autonomous repair (up to 3 fixes)"}</button><button type="button" onClick={() => runBrowserSmokeTest()} disabled={browserTestRunning} className="zx-btn-primary text-xs" data-testid="ai-playwright-browser-test">{browserTestRunning ? "Testing in Chromium…" : "Run browser test"}</button><button type="button" onClick={runVisualIteration} disabled={visualIterationRunning || browserTestRunning || visualRepairing || !livePreviewUrl} className="zx-btn-primary text-xs" data-testid="ai-visual-iteration">{visualIterationRunning ? "Inspecting & improving…" : "Inspect & improve design"}</button>{runtimeDiagnostics?.health === "degraded" ? <button type="button" onClick={repairFromRuntimeDiagnostics} disabled={diagnosticsRepairing} className="zx-btn-primary text-xs" data-testid="ai-runtime-repair-button">{diagnosticsRepairing ? "Preparing repair…" : "Ask AI to fix runtime errors"}</button> : null}</div>{browserTestReport ? <section className="rounded-lg border border-[#D1D5DB] bg-white p-3 space-y-2" data-testid="ai-playwright-report"><p className="text-sm font-semibold">Playwright Chromium · {browserTestReport.status === "passed" ? "Smoke test passed" : "Issues detected"}</p><p className="text-xs text-gray-600">HTTP {browserTestReport.http_status ?? "—"} · {browserTestReport.links_checked || 0} links · {browserTestReport.buttons_found || 0} buttons · {browserTestReport.forms_found || 0} forms · {browserTestReport.external_requests_blocked || 0} external requests blocked</p>{browserTestReport.failure_reason ? <p className="text-xs text-red-700">{browserTestReport.failure_reason}</p> : null}{(browserTestReport.page_errors || []).map((item, index) => <p key={index} className="text-xs text-red-700">Page error: {item}</p>)}{(browserTestReport.console_errors || []).map((item, index) => <p key={index} className="text-xs text-amber-700">Console: {item}</p>)}{browserTestReport.fatal_error ? <p className="text-xs text-red-700">{browserTestReport.fatal_error}</p> : null}{browserTestReport.screenshot_base64 ? <img alt="Playwright browser screenshot of the generated preview" className="w-full max-w-3xl border border-gray-200" src={"data:image/jpeg;base64," + browserTestReport.screenshot_base64} /> : null}<p className="text-[11px] text-gray-500">Smoke test only. It inspects the page and visible controls; it does not submit forms or click potentially destructive buttons. Non-local browser requests are blocked.</p></section> : null}{runtimeDiagnostics ? <section className="rounded-lg border border-[#D1D5DB] bg-white p-3 space-y-3" data-testid="ai-runtime-diagnostics"><div className="flex flex-wrap items-center gap-2"><span className={runtimeDiagnostics.health === "healthy" ? "h-2 w-2 rounded-full bg-green-600" : "h-2 w-2 rounded-full bg-amber-500"} /><p className="text-sm font-semibold">Runtime: {runtimeDiagnostics.health === "healthy" ? "Healthy" : "Needs attention"}</p><span className="text-xs text-gray-500">Sandbox: {runtimeDiagnostics.sandbox_state}</span></div>{(runtimeDiagnostics.issues || []).length ? <p className="text-xs text-amber-700">Issues: {runtimeDiagnostics.issues.join(", ")}</p> : <p className="text-xs text-gray-600">Expected processes and preview ports are running.</p>}<div className="grid gap-2 md:grid-cols-3">{(runtimeDiagnostics.processes || []).map((item) => <div key={item.name} className="rounded border border-gray-200 p-2"><p className="text-xs font-medium">{item.name}: {item.state}{item.exit_code !== null && item.exit_code !== undefined ? ` (exit ${item.exit_code})` : ""}</p>{item.logs ? <pre className="mt-2 max-h-36 overflow-auto whitespace-pre-wrap break-words text-[10px] text-gray-600">{item.logs}</pre> : <p className="mt-1 text-[10px] text-gray-500">No recent log output.</p>}</div>)}</div></section> : null}<p className="text-xs text-gray-600">Running in an isolated Daytona sandbox. This preview remains available for the configured session duration, then expires automatically.</p><iframe key={livePreviewUrl} title={project.title || "ZEROAXIS live preview"} data-testid="ai-live-preview-frame" sandbox={LIVE_PREVIEW_IFRAME_SANDBOX} referrerPolicy="no-referrer" src={livePreviewUrl} style={{ width: "100%", minHeight: "620px", display: "block" }} className="border border-[#D1D5DB] bg-white shadow-sm" /><a href={livePreviewUrl} target="_blank" rel="noreferrer" className="text-sm text-[#00509E] underline">Open preview in a new tab</a>{backendPreviewStatus === "running" && apiProxyStatus === "enabled" ? <div className="mt-3 rounded-lg border border-[#D1D5DB] bg-white p-3 space-y-1" data-testid="ai-backend-preview-status"><div className="flex items-center gap-2"><span className="inline-block h-2 w-2 rounded-full bg-green-600" /><p className="text-sm font-medium text-gray-800">Frontend and FastAPI backend are connected</p></div><p className="text-xs text-gray-600">Requests to /api are routed to the FastAPI service inside this isolated preview. Other page requests are routed to the frontend. Refresh the page after code changes; live hot-reload through the gateway is not supported yet.</p></div> : null}</div> : previewBlocker ? (
+                  ) : livePreviewUrl ? <div className="w-full space-y-2 p-2 md:p-4"><div className="flex flex-wrap items-center gap-2"><button type="button" onClick={checkRuntimeDiagnostics} disabled={diagnosticsLoading} className="zx-btn-secondary text-xs" data-testid="ai-runtime-diagnostics-button">{diagnosticsLoading ? "Checking runtime…" : "Check runtime & logs"}</button><button type="button" onClick={runAutonomousRepair} disabled={autonomousJobBusy || !project?.id} className="zx-btn-primary text-xs" data-testid="ai-autonomous-repair">{autonomousJobBusy ? "Repair running…" : "Autonomous repair (up to 3 fixes)"}</button><button type="button" onClick={() => runBrowserSmokeTest()} disabled={browserTestRunning} className="zx-btn-primary text-xs" data-testid="ai-playwright-browser-test">{browserTestRunning ? "Testing in Chromium…" : "Run browser test"}</button><button type="button" onClick={runVisualIteration} disabled={visualIterationRunning || browserTestRunning || visualRepairing || !livePreviewUrl} className="zx-btn-primary text-xs" data-testid="ai-visual-iteration">{visualIterationRunning ? "Inspecting & improving…" : "Inspect & improve design"}</button>{runtimeDiagnostics?.health === "degraded" ? <button type="button" onClick={repairFromRuntimeDiagnostics} disabled={diagnosticsRepairing} className="zx-btn-primary text-xs" data-testid="ai-runtime-repair-button">{diagnosticsRepairing ? "Preparing repair…" : "Ask AI to fix runtime errors"}</button> : null}</div>{browserTestReport ? <section className="rounded-lg border border-[#D1D5DB] bg-white p-3 space-y-2" data-testid="ai-playwright-report"><p className="text-sm font-semibold">Playwright Chromium · {browserTestReport.status === "passed" ? "Smoke test passed" : ["queued", "running"].includes(browserTestReport.status) ? "Test running" : "Issues detected"}</p><p className="text-xs text-gray-600">HTTP {browserTestReport.http_status ?? "—"} · {browserTestReport.links_checked || 0} links · {browserTestReport.buttons_found || 0} buttons · {browserTestReport.forms_found || 0} forms · {browserTestReport.external_requests_blocked || 0} external requests blocked</p>{browserTestReport.failure_reason ? <p className="text-xs text-red-700">{browserTestReport.failure_reason}</p> : null}{(browserTestReport.page_errors || []).map((item, index) => <p key={index} className="text-xs text-red-700">Page error: {item}</p>)}{(browserTestReport.console_errors || []).map((item, index) => <p key={index} className="text-xs text-amber-700">Console: {item}</p>)}{browserTestReport.fatal_error ? <p className="text-xs text-red-700">{browserTestReport.fatal_error}</p> : null}{browserTestReport.screenshot_base64 ? <img alt="Playwright browser screenshot of the generated preview" className="w-full max-w-3xl border border-gray-200" src={"data:image/jpeg;base64," + browserTestReport.screenshot_base64} /> : null}<p className="text-[11px] text-gray-500">Smoke test only. It inspects the page and visible controls; it does not submit forms or click potentially destructive buttons. Non-local browser requests are blocked.</p></section> : null}{runtimeDiagnostics ? <section className="rounded-lg border border-[#D1D5DB] bg-white p-3 space-y-3" data-testid="ai-runtime-diagnostics"><div className="flex flex-wrap items-center gap-2"><span className={runtimeDiagnostics.health === "healthy" ? "h-2 w-2 rounded-full bg-green-600" : "h-2 w-2 rounded-full bg-amber-500"} /><p className="text-sm font-semibold">Runtime: {runtimeDiagnostics.health === "healthy" ? "Healthy" : "Needs attention"}</p><span className="text-xs text-gray-500">Sandbox: {runtimeDiagnostics.sandbox_state}</span></div>{(runtimeDiagnostics.issues || []).length ? <p className="text-xs text-amber-700">Issues: {runtimeDiagnostics.issues.join(", ")}</p> : <p className="text-xs text-gray-600">Expected processes and preview ports are running.</p>}<div className="grid gap-2 md:grid-cols-3">{(runtimeDiagnostics.processes || []).map((item) => <div key={item.name} className="rounded border border-gray-200 p-2"><p className="text-xs font-medium">{item.name}: {item.state}{item.exit_code !== null && item.exit_code !== undefined ? ` (exit ${item.exit_code})` : ""}</p>{item.logs ? <pre className="mt-2 max-h-36 overflow-auto whitespace-pre-wrap break-words text-[10px] text-gray-600">{item.logs}</pre> : <p className="mt-1 text-[10px] text-gray-500">No recent log output.</p>}</div>)}</div></section> : null}<p className="text-xs text-gray-600">Running in an isolated Daytona sandbox. This preview remains available for the configured session duration, then expires automatically.</p><iframe key={livePreviewUrl} title={project.title || "ZEROAXIS live preview"} data-testid="ai-live-preview-frame" sandbox={LIVE_PREVIEW_IFRAME_SANDBOX} referrerPolicy="no-referrer" src={livePreviewUrl} style={{ width: "100%", minHeight: "620px", display: "block" }} className="border border-[#D1D5DB] bg-white shadow-sm" /><a href={livePreviewUrl} target="_blank" rel="noreferrer" className="text-sm text-[#00509E] underline">Open preview in a new tab</a>{backendPreviewStatus === "running" && apiProxyStatus === "enabled" ? <div className="mt-3 rounded-lg border border-[#D1D5DB] bg-white p-3 space-y-1" data-testid="ai-backend-preview-status"><div className="flex items-center gap-2"><span className="inline-block h-2 w-2 rounded-full bg-green-600" /><p className="text-sm font-medium text-gray-800">Frontend and FastAPI backend are connected</p></div><p className="text-xs text-gray-600">Requests to /api are routed to the FastAPI service inside this isolated preview. Other page requests are routed to the frontend. Refresh the page after code changes; live hot-reload through the gateway is not supported yet.</p></div> : null}</div> : previewBlocker ? (
                     <div className="min-h-[560px] p-8 flex flex-col items-center justify-center text-center" role="status" data-testid="ai-preview-unavailable">
                       <Code2 size={28} className="text-[#00509E] mb-3" />
                       <h3 className="font-semibold mb-2">Live preview is not available for this project yet</h3>
